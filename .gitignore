@@ -22,3 +22,7 @@ venv/
 fogmode_scenario_report.json
 fogmode_verification_*.json
 fogmode_verification_*.md
+
+# AWS CLI installation files
+/aws/
+/awscliv2.zip
