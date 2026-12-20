@@ -1,0 +1,24 @@
+# Python generated files
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+
+# Environment and local configuration
+.env
+
+# Editors
+.idea/
+.vscode/
+
+# Backup files
+*.bak
+*.backup
+*~
+
+# Generated test reports
+fogmode_scenario_report.json
+fogmode_verification_*.json
+fogmode_verification_*.md

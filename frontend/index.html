@@ -1,0 +1,801 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fog Mode | Journey Protection</title>
+    <style>
+        :root {
+            --bg:#0b1120;--panel:#131e31;--panel-light:#1b2940;
+            --border:#293950;--text:#edf3fc;--muted:#9aabc1;
+            --accent:#60a5fa;--green:#34d399;--yellow:#fbbf24;--red:#fb7185;
+        }
+        *{box-sizing:border-box}
+        body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;line-height:1.5}
+        button,input,select{font:inherit}
+        button{cursor:pointer}
+        .container{width:min(1160px,94%);margin:auto}
+        header{border-bottom:1px solid var(--border);padding:16px 0}
+        .header-content{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+        .brand{font-size:1.45rem;font-weight:750;letter-spacing:-.8px}
+        .brand span{color:var(--accent)}
+        .badges{display:flex;gap:8px;flex-wrap:wrap}
+        .badge{font-size:.75rem;padding:4px 10px;border-radius:20px;border:1px solid var(--border);color:var(--muted);background:var(--panel)}
+        .badge.ok{color:var(--green);border-color:#23775c}
+        .badge.warn{color:var(--yellow);border-color:#80652c}
+        .badge.crit{color:var(--red);border-color:#854052}
+        .tabs{display:flex;gap:6px;margin:22px 0 18px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+        .tab-btn{background:transparent;border:none;border-bottom:2px solid transparent;color:var(--muted);padding:10px 16px;font-weight:600;font-size:.92rem;display:inline-flex;align-items:center;gap:7px}
+        .tab-btn.active{color:var(--text);border-bottom-color:var(--accent)}
+        .tab-panel{display:none}
+        .tab-panel.active{display:block}
+        .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+        .stat-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+        .stat-card small{color:var(--muted);font-size:.78rem;display:block}
+        .stat-card strong{font-size:1.5rem;margin-top:2px;display:block}
+        .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:18px}
+        .panel h2{font-size:1.02rem;margin:0 0 14px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+        .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+        .grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+        .field{margin-bottom:12px}
+        label{display:block;color:var(--muted);font-size:.8rem;margin-bottom:4px}
+        input,select{width:100%;padding:9px 10px;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:8px;outline:none;font-size:.9rem}
+        input:focus,select:focus{border-color:var(--accent)}
+        .button-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+        .btn{padding:9px 14px;border-radius:8px;border:1px solid transparent;font-weight:650;font-size:.88rem}
+        .btn-primary{background:var(--accent);color:#071426}
+        .btn-secondary{background:var(--panel-light);border-color:var(--border);color:var(--text)}
+        .btn-danger{background:#48232e;border-color:#854052;color:#fecdd3}
+        .btn-sm{padding:5px 10px;font-size:.78rem}
+        .btn:disabled{opacity:.5;cursor:not-allowed}
+        .risk-card{border-radius:12px;padding:20px;border:1px solid var(--border);background:var(--panel-light);margin-bottom:16px}
+        .risk-card.safe{border-color:#23775c}
+        .risk-card.at_risk{border-color:#92712a}
+        .risk-card.likely_missed{border-color:#984052}
+        .risk-status{font-size:1.6rem;font-weight:750;margin:4px 0}
+        .safe .risk-status{color:var(--green)}
+        .at_risk .risk-status{color:var(--yellow)}
+        .likely_missed .risk-status{color:var(--red)}
+        .detail{padding:11px;background:var(--bg);border:1px solid var(--border);border-radius:8px}
+        .detail small{display:block;color:var(--muted);font-size:.75rem}
+        .detail strong{font-size:.9rem;overflow-wrap:anywhere}
+        .notice,.error{display:none;padding:11px 14px;margin-bottom:14px;border-radius:9px;font-size:.88rem}
+        .notice{background:#392d16;border:1px solid #92712a;color:#fde68a}
+        .error{background:#3d1d29;border:1px solid #854052;color:#fda4af}
+        .visible{display:block}
+        .list{display:flex;flex-direction:column;gap:9px}
+        .item{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:.86rem}
+        .item small{display:block;color:var(--muted)}
+        .item.unread{border-left:3px solid var(--yellow)}
+        .item.critical,.item.reject{border-left:3px solid var(--red)}
+        .item.recommend{border-left:3px solid var(--green)}
+        .item.warn{border-left:3px solid var(--yellow)}
+        .rec-pill{font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:12px;text-transform:uppercase;display:inline-block;margin-left:6px}
+        .rec-pill.recommend{background:#133c2e;color:var(--green)}
+        .rec-pill.warn{background:#3c2f13;color:var(--yellow)}
+        .rec-pill.reject{background:#441c27;color:var(--red)}
+        .empty{color:var(--muted);text-align:center;padding:18px 8px;font-size:.88rem}
+        .muted{color:var(--muted);margin:0}
+        .hidden{display:none!important}
+        .indicator{display:inline-flex;align-items:center;gap:7px;font-size:.82rem;color:var(--muted)}
+        .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+        .dot.active{background:var(--green);box-shadow:0 0 8px var(--green)}
+        footer{border-top:1px solid var(--border);padding:18px 0;color:var(--muted);font-size:.8rem;text-align:center;margin-top:30px}
+        @media(max-width:820px){.stats{grid-template-columns:repeat(2,1fr)}.grid-3{grid-template-columns:1fr 1fr}}
+        @media(max-width:560px){.grid-2,.grid-3{grid-template-columns:1fr}}
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="container header-content">
+        <div class="brand">Fog <span>Mode</span></div>
+        <div class="badges">
+            <span class="badge" id="refresh-badge">Auto-refresh: off</span>
+            <span class="badge warn" id="source-badge">SOURCE: USER PROVIDED</span>
+            <span class="badge hidden" id="stale-badge">STALE DATA</span>
+            <span class="badge" id="last-updated-badge">Data updated: --</span>
+        </div>
+    </div>
+</header>
+
+<main class="container">
+    <div class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="tab-setup">1. Overview & Setup</button>
+        <button class="tab-btn" data-tab="tab-status">2. Live Status & Delay Sim</button>
+        <button class="tab-btn" data-tab="tab-alternatives">3. Alternatives</button>
+        <button class="tab-btn" data-tab="tab-alerts">4. Alerts & Timeline <span class="badge warn" id="tab-unread-badge">0</span></button>
+    </div>
+
+    <div id="error-banner" class="error" role="alert"></div>
+    <div id="notice-banner" class="notice" role="status"></div>
+
+    <section id="tab-setup" class="tab-panel active">
+        <div class="stats">
+            <div class="stat-card"><small>Monitoring</small><strong id="stat-monitoring">Idle</strong></div>
+            <div class="stat-card"><small>Current risk</small><strong id="stat-risk">--</strong></div>
+            <div class="stat-card"><small>Unread alerts</small><strong id="stat-unread">0</strong></div>
+            <div class="stat-card"><small>Feasible alternatives</small><strong id="stat-alts">0</strong></div>
+        </div>
+
+        <div class="panel">
+            <h2>Create & monitor a connecting journey</h2>
+            <form id="journey-form">
+                <div class="grid-3">
+                    <div class="field"><label for="journey-date">Journey date</label><input id="journey-date" type="date" required></div>
+                    <div class="field"><label for="transfer-minutes">Transfer time (min)</label><input id="transfer-minutes" type="number" min="0" value="20" required></div>
+                    <div class="field"><label for="uncertainty-minutes">Arrival uncertainty (min)</label><input id="uncertainty-minutes" type="number" min="0" value="5" required></div>
+                </div>
+                <div class="grid-2">
+                    <div class="field"><label for="first-num">First train number</label><input id="first-num" value="12004" required></div>
+                    <div class="field"><label for="first-name-in">First train name</label><input id="first-name-in" value="Swarn Shatabdi" required></div>
+                </div>
+                <div class="grid-2">
+                    <div class="field"><label for="first-arr">Scheduled arrival</label><input id="first-arr" type="datetime-local" required></div>
+                    <div class="field"><label for="first-delay">Initial delay (min)</label><input id="first-delay" type="number" min="0" max="600" value="0" required></div>
+                </div>
+                <div class="grid-2">
+                    <div class="field"><label for="conn-num">Connecting train number</label><input id="conn-num" value="12420" required></div>
+                    <div class="field"><label for="conn-name-in">Connecting train name</label><input id="conn-name-in" value="Gomti Express" required></div>
+                </div>
+                <div class="grid-2">
+                    <div class="field"><label for="conn-dep">Scheduled departure</label><input id="conn-dep" type="datetime-local" required></div>
+                    <div class="field"><label for="conn-delay">Connecting delay (min)</label><input id="conn-delay" type="number" min="0" max="600" value="0" required></div>
+                </div>
+                <div class="button-row">
+                    <button class="btn btn-secondary" type="submit">Check connection</button>
+                    <button class="btn btn-primary" type="button" id="start-monitoring">Start monitoring</button>
+                </div>
+            </form>
+        </div>
+
+        <div class="panel">
+            <h2>Active session controls</h2>
+            <div class="indicator"><span class="dot" id="monitor-dot"></span><span id="monitor-label">Not monitoring</span></div>
+            <p class="muted" style="font-size:.82rem;margin-top:6px" id="journey-id-display">Journey ID: not started</p>
+            <div class="button-row">
+                <button class="btn btn-secondary btn-sm" id="refresh-now" disabled>Refresh now</button>
+                <button class="btn btn-danger btn-sm" id="stop-monitoring" disabled>Stop monitoring</button>
+                <button class="btn btn-secondary btn-sm" id="resume-monitoring" disabled>Resume</button>
+                <button class="btn btn-secondary btn-sm" id="copy-id" disabled>Copy ID</button>
+                <button class="btn btn-danger btn-sm" id="clear-storage">Clear All Storage</button>
+            </div>
+        </div>
+    </section>
+
+    <section id="tab-status" class="tab-panel">
+        <div class="panel">
+            <h2>Live connection risk</h2>
+            <div id="empty-status" class="empty">Start monitoring a journey on Tab 1 to view live buffers and risk status.</div>
+            <div id="status-body" class="hidden">
+                <div class="risk-card" id="risk-card">
+                    <small class="muted">CURRENT CONNECTION RISK</small>
+                    <div class="risk-status" id="risk-status">--</div>
+                    <p class="muted" id="risk-desc"></p>
+                </div>
+                <div class="grid-2" style="margin-bottom:14px">
+                    <div class="detail"><small>Best-case buffer</small><strong id="best-buffer">--</strong></div>
+                    <div class="detail"><small>Worst-case buffer</small><strong id="worst-buffer">--</strong></div>
+                </div>
+                <div class="grid-3">
+                    <div class="detail"><small>First train</small><strong id="out-first">--</strong></div>
+                    <div class="detail"><small>Connecting train</small><strong id="out-conn">--</strong></div>
+                    <div class="detail"><small>Delays (1st / conn.)</small><strong id="out-delays">--</strong></div>
+                    <div class="detail"><small>Estimated arrival</small><strong id="out-arr">--</strong></div>
+                    <div class="detail"><small>Connecting departure</small><strong id="out-dep">--</strong></div>
+                    <div class="detail"><small>Data age / freshness</small><strong id="out-fresh">--</strong></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>Update / simulate train delay</h2>
+            <p class="muted" style="font-size:.84rem;margin-bottom:12px">Applies a live user-provided delay update via <code>PATCH /trains/{train_number}/update</code> and refreshes status, alerts, and alternatives.</p>
+            <div class="grid-2">
+                <div class="field"><label for="upd-type">Train to update</label><select id="upd-type"><option value="first">First train</option><option value="connecting">Connecting train</option></select></div>
+                <div class="field"><label for="upd-delay">New delay (minutes)</label><input id="upd-delay" type="number" min="0" max="600" value="45"></div>
+            </div>
+            <div class="button-row"><button class="btn btn-primary" id="apply-delay" disabled>Apply delay update</button></div>
+        </div>
+    </section>
+
+    <section id="tab-alternatives" class="tab-panel">
+        <div class="panel">
+            <h2>Add candidate alternative train</h2>
+            <div class="grid-2">
+                <div class="field"><label for="alt-num">Train #</label><input id="alt-num" placeholder="e.g. 19708"></div>
+                <div class="field"><label for="alt-name">Train name</label><input id="alt-name" placeholder="e.g. Later Express"></div>
+            </div>
+            <div class="grid-2">
+                <div class="field"><label for="alt-dep">Scheduled departure</label><input id="alt-dep" type="datetime-local"></div>
+                <div class="field"><label for="alt-delay">Delay (min)</label><input id="alt-delay" type="number" min="0" max="600" value="0"></div>
+            </div>
+            <div class="button-row"><button class="btn btn-primary btn-sm" id="add-alt" disabled>Attach & rank dynamically</button></div>
+        </div>
+        <div class="panel">
+            <h2>Ranked alternative recommendations</h2>
+            <p class="muted" style="font-size:.82rem;margin-bottom:12px">Automatically re-ranked on every 15-second refresh against the first train's latest estimated arrival. Seat availability and booking are not confirmed.</p>
+            <div id="alternatives-list" class="list"><div class="empty">No candidate alternatives attached yet.</div></div>
+        </div>
+    </section>
+
+    <section id="tab-alerts" class="tab-panel">
+        <div class="panel">
+            <h2>Notifications <span class="badge warn" id="unread-badge">0 unread</span></h2>
+            <div id="notifications-list" class="list"><div class="empty">No notifications yet.</div></div>
+        </div>
+        <div class="panel">
+            <h2>Risk-transition event timeline</h2>
+            <div id="events-list" class="list"><div class="empty">No events recorded yet.</div></div>
+        </div>
+    </section>
+</main>
+
+<footer>Fog Mode · Smart Train Connection Protection · Auto-refresh every 15s when monitoring</footer>
+
+<script>
+const REFRESH_MS = 15000;
+const SAVED_JOURNEY_KEY = "fogmode_selected_journey_id";
+
+const state = {
+    journeyId: null,
+    journeyDate: null,
+    firstNum: null,
+    connNum: null,
+    candidates: [],
+    monitoring: false,
+    timer: null,
+    lastFailure: null
+};
+
+// Tab switching
+document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+function switchTab(tabId) {
+    document.querySelectorAll(".tab-btn").forEach(b =>
+        b.classList.toggle("active", b.dataset.tab === tabId)
+    );
+    document.querySelectorAll(".tab-panel").forEach(p =>
+        p.classList.toggle("active", p.id === tabId)
+    );
+}
+
+async function api(url, options = {}) {
+    const res = await fetch(url, {
+        ...options,
+        headers: { "Content-Type": "application/json", ...options.headers }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    return data;
+}
+document.getElementById("clear-storage").addEventListener("click", async () => {
+    const confirmed = confirm(
+        "Are you sure? This will permanently delete ALL saved journeys, history, events and notifications."
+    );
+
+    if (!confirmed) return;
+
+    clearError();
+
+    try {
+        const result = await api("/storage", {
+            method: "DELETE"
+        });
+
+        clearSelectedJourney();
+
+        alert(
+            `Storage cleared successfully.\nDeleted journeys: ${result.deleted_journeys}`
+        );
+
+        window.location.reload();
+
+    } catch (err) {
+        showError(`Could not clear storage: ${err.message}`);
+    }
+});
+
+const toIso = val => new Date(val).toISOString();
+
+const fmt = val => {
+    if (!val) return "--";
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? val : d.toLocaleString();
+};
+
+function toLocalInput(val) {
+    if (!val) return "";
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function showError(msg) {
+    const el = document.getElementById("error-banner");
+    el.textContent = msg;
+    el.classList.add("visible");
+}
+
+function clearError() {
+    document.getElementById("error-banner").classList.remove("visible");
+}
+
+function showNotice(msg) {
+    const el = document.getElementById("notice-banner");
+    el.textContent = msg;
+    el.classList.add("visible");
+}
+
+function saveSelectedJourney() {
+    if (state.journeyId) {
+        localStorage.setItem(SAVED_JOURNEY_KEY, state.journeyId);
+    } else {
+        localStorage.removeItem(SAVED_JOURNEY_KEY);
+    }
+}
+
+function clearSelectedJourney() {
+    stopPolling();
+    state.journeyId = null;
+    state.journeyDate = null;
+    state.firstNum = null;
+    state.connNum = null;
+    state.candidates = [];
+    state.monitoring = false;
+    saveSelectedJourney();
+    updateControls(false);
+}
+
+function getJourneyPayload() {
+    return {
+        journey_date: document.getElementById("journey-date").value,
+        first_train: {
+            train_number: document.getElementById("first-num").value.trim(),
+            name: document.getElementById("first-name-in").value.trim(),
+            scheduled_arrival: toIso(document.getElementById("first-arr").value),
+            delay_minutes: Number(document.getElementById("first-delay").value)
+        },
+        connecting_train: {
+            train_number: document.getElementById("conn-num").value.trim(),
+            name: document.getElementById("conn-name-in").value.trim(),
+            scheduled_departure: toIso(document.getElementById("conn-dep").value),
+            delay_minutes: Number(document.getElementById("conn-delay").value)
+        },
+        transfer_minutes: Number(document.getElementById("transfer-minutes").value),
+        uncertainty_minutes: Number(document.getElementById("uncertainty-minutes").value)
+    };
+}
+
+function updateControls(active) {
+    state.monitoring = active;
+    document.getElementById("monitor-dot").classList.toggle("active", active);
+    document.getElementById("monitor-label").textContent =
+        active ? "Monitoring active (15s refresh)" :
+        (state.journeyId ? "Monitoring paused" : "Not monitoring");
+
+    document.getElementById("stat-monitoring").textContent =
+        active ? "Active" : (state.journeyId ? "Paused" : "Idle");
+
+    document.getElementById("refresh-badge").textContent =
+        active ? "Auto-refresh: 15s ON" : "Auto-refresh: off";
+
+    document.getElementById("refresh-badge").className =
+        active ? "badge ok" : "badge";
+
+    document.getElementById("journey-id-display").textContent =
+        state.journeyId ? `Journey ID: ${state.journeyId}` : "Journey ID: not started";
+
+    document.getElementById("refresh-now").disabled = !active;
+    document.getElementById("stop-monitoring").disabled = !active;
+    document.getElementById("resume-monitoring").disabled = active || !state.journeyId;
+    document.getElementById("copy-id").disabled = !state.journeyId;
+    document.getElementById("apply-delay").disabled = !active;
+    document.getElementById("add-alt").disabled = !state.journeyId;
+}
+
+function renderStatus(risk, journey, freshness) {
+    document.getElementById("empty-status").classList.add("hidden");
+    document.getElementById("status-body").classList.remove("hidden");
+
+    const card = document.getElementById("risk-card");
+    card.className = `risk-card ${risk.status}`;
+
+    const labels = {
+        safe: "Connection looks safe",
+        at_risk: "Connection at risk",
+        likely_missed: "Connection likely missed"
+    };
+
+    const descs = {
+        safe: "Sufficient transfer buffer even under worst-case arrival.",
+        at_risk: "Limited buffer. Monitor closely for further delays.",
+        likely_missed: "Insufficient transfer buffer. Review Alternatives tab."
+    };
+
+    document.getElementById("risk-status").textContent = labels[risk.status] || risk.status;
+    document.getElementById("risk-desc").textContent = descs[risk.status] || "";
+    document.getElementById("stat-risk").textContent = risk.status.replaceAll("_", " ");
+    document.getElementById("best-buffer").textContent = `${risk.best_case_buffer} min`;
+    document.getElementById("worst-buffer").textContent = `${risk.worst_case_buffer} min`;
+    document.getElementById("out-first").textContent = journey.first_train;
+    document.getElementById("out-conn").textContent = journey.connecting_train;
+    document.getElementById("out-delays").textContent =
+        `${journey.delay_minutes}m / ${journey.connecting_delay_minutes}m`;
+    document.getElementById("out-arr").textContent = fmt(journey.estimated_arrival);
+    document.getElementById("out-dep").textContent = fmt(journey.connecting_departure);
+
+    if (freshness) {
+        const src = (freshness.data_source || "user_provided")
+            .replaceAll("_", " ").toUpperCase();
+
+        document.getElementById("source-badge").textContent = `SOURCE: ${src}`;
+        document.getElementById("stale-badge").classList.toggle("hidden", !freshness.is_stale);
+
+        document.getElementById("out-fresh").textContent = freshness.is_stale
+            ? `STALE (${freshness.data_age_minutes ?? "?"}m old)`
+            : `Fresh (${freshness.data_age_minutes ?? 0}m old)`;
+
+        // Use the backend's data timestamp, not the browser's current time.
+        document.getElementById("last-updated-badge").textContent =
+            `Data updated: ${freshness.last_updated_at
+                ? new Date(freshness.last_updated_at).toLocaleTimeString()
+                : "--"}`;
+    }
+}
+
+function renderNotifications(data) {
+    const notes = data.notifications || [];
+    const unread = data.unread_count || 0;
+
+    document.getElementById("unread-badge").textContent = `${unread} unread`;
+    document.getElementById("tab-unread-badge").textContent = String(unread);
+    document.getElementById("stat-unread").textContent = String(unread);
+
+    const el = document.getElementById("notifications-list");
+
+    if (!notes.length) {
+        el.innerHTML = '<div class="empty">No notifications yet.</div>';
+        return;
+    }
+
+    el.innerHTML = notes.map(n => `
+        <div class="item ${n.read ? "" : "unread"} ${n.severity === "critical" ? "critical" : ""}">
+            <div>
+                <strong>${n.severity.toUpperCase()}</strong>
+                <div>${n.message}</div>
+                <small>${fmt(n.created_at)}</small>
+            </div>
+            ${n.read ? '<span class="badge">Read</span>' :
+                `<button class="btn btn-secondary btn-sm" onclick="markRead('${n.notification_id}')">Mark read</button>`}
+        </div>
+    `).join("");
+}
+
+function renderEvents(events) {
+    const el = document.getElementById("events-list");
+
+    if (!events || !events.length) {
+        el.innerHTML = '<div class="empty">No events recorded yet.</div>';
+        return;
+    }
+
+    el.innerHTML = [...events].reverse().map(ev => `
+        <div class="item">
+            <div>
+                <strong>${ev.event_type === "risk_transition"
+                    ? `${ev.previous_status} → ${ev.new_status}`
+                    : `Initial assessment: ${ev.new_status}`}</strong>
+                <small>${fmt(ev.occurred_at)} · trigger: ${ev.triggered_by}</small>
+            </div>
+            <small>Best ${ev.best_case_buffer}m / Worst ${ev.worst_case_buffer}m</small>
+        </div>
+    `).join("");
+}
+
+function renderAlternatives(data) {
+    const alts = data.alternatives || [];
+    document.getElementById("stat-alts").textContent = String(data.feasible_count || 0);
+
+    const el = document.getElementById("alternatives-list");
+
+    if (!alts.length) {
+        el.innerHTML = '<div class="empty">No candidate alternatives attached yet.</div>';
+        return;
+    }
+
+    el.innerHTML = alts.map(a => {
+        const rec = a.recommendation ||
+            (a.status === "safe" ? "recommend" :
+            (a.status === "at_risk" ? "warn" : "reject"));
+
+        return `
+        <div class="item ${rec}">
+            <div>
+                <strong>#${a.rank} · ${a.train_number} ${a.name}
+                    <span class="rec-pill ${rec}">${rec}</span>
+                </strong>
+                <div>${a.reason}</div>
+                <small>Departs: ${fmt(a.estimated_departure)} · Availability confirmed: No</small>
+            </div>
+            <div><strong>${a.worst_case_buffer}m</strong><small>worst</small></div>
+        </div>`;
+    }).join("");
+}
+
+async function refreshAll() {
+    if (!state.journeyId || !state.monitoring) return;
+
+    try {
+        const [status, notes, alts] = await Promise.all([
+            api(`/journeys/${encodeURIComponent(state.journeyId)}/status`),
+            api(`/notifications?journey_id=${encodeURIComponent(state.journeyId)}`),
+            api(`/journeys/${encodeURIComponent(state.journeyId)}/alternatives`)
+        ]);
+
+        clearError();
+        renderStatus(status.risk, status.journey, status.freshness);
+        renderEvents(status.events);
+        renderNotifications(notes);
+        renderAlternatives(alts);
+    } catch (err) {
+        showError(`Auto-refresh error (will retry in 15s): ${err.message}`);
+    }
+}
+
+function startPolling() {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = setInterval(refreshAll, REFRESH_MS);
+}
+
+function stopPolling() {
+    if (state.timer) {
+        clearInterval(state.timer);
+        state.timer = null;
+    }
+}
+
+async function markRead(id) {
+    try {
+        await api(`/notifications/${encodeURIComponent(id)}/read`, { method: "POST" });
+        await refreshAll();
+    } catch (err) {
+        showError(err.message);
+    }
+}
+
+// Restore a previously selected journey after page reload.
+async function restoreSelectedJourney() {
+    const savedId = localStorage.getItem(SAVED_JOURNEY_KEY);
+    if (!savedId) return;
+
+    try {
+        const journey = await api(`/journeys/${encodeURIComponent(savedId)}`);
+
+        state.journeyId = journey.journey_id;
+        state.journeyDate = journey.journey_date;
+        state.firstNum = journey.first_train.train_number;
+        state.connNum = journey.connecting_train.train_number;
+        state.candidates = journey.candidate_alternatives || [];
+
+        // Restore the journey form from the persisted backend record.
+        document.getElementById("journey-date").value = journey.journey_date;
+        document.getElementById("first-num").value = journey.first_train.train_number;
+        document.getElementById("first-name-in").value = journey.first_train.name;
+        document.getElementById("first-arr").value =
+            toLocalInput(journey.first_train.scheduled_arrival);
+        document.getElementById("first-delay").value =
+            journey.first_train.delay_minutes;
+
+        document.getElementById("conn-num").value =
+            journey.connecting_train.train_number;
+        document.getElementById("conn-name-in").value =
+            journey.connecting_train.name;
+        document.getElementById("conn-dep").value =
+            toLocalInput(journey.connecting_train.scheduled_departure);
+        document.getElementById("conn-delay").value =
+            journey.connecting_train.delay_minutes;
+
+        document.getElementById("transfer-minutes").value = journey.transfer_minutes;
+        document.getElementById("uncertainty-minutes").value = journey.uncertainty_minutes;
+
+        const active = journey.monitoring !== false;
+        updateControls(active);
+
+        if (active) {
+            await refreshAll();
+            startPolling();
+            showNotice("Previous journey restored. Monitoring is active.");
+        } else {
+            showNotice("Previous journey restored. Monitoring is paused.");
+        }
+    } catch (err) {
+        // A deleted or unavailable journey should not remain selected forever.
+        if (err.message.includes("404")) {
+            clearSelectedJourney();
+            showNotice("The previously selected journey no longer exists.");
+        } else {
+            showError(`Could not restore previous journey: ${err.message}`);
+        }
+    }
+}
+
+document.getElementById("journey-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    clearError();
+
+    try {
+        const res = await api("/check-connection", {
+            method: "POST",
+            body: JSON.stringify(getJourneyPayload())
+        });
+
+        renderStatus(res.risk, res.journey, null);
+        switchTab("tab-status");
+    } catch (err) {
+        showError(err.message);
+    }
+});
+
+document.getElementById("start-monitoring").addEventListener("click", async () => {
+    clearError();
+
+    try {
+        const payload = getJourneyPayload();
+        const res = await api("/journeys/monitor", {
+            method: "POST",
+            body: JSON.stringify(payload)
+        });
+
+        state.journeyId = res.journey_id;
+        state.journeyDate = payload.journey_date;
+        state.firstNum = payload.first_train.train_number;
+        state.connNum = payload.connecting_train.train_number;
+        state.candidates = [];
+
+        // Persist the selected journey ID in this browser.
+        saveSelectedJourney();
+
+        updateControls(true);
+        showNotice(`Monitoring started (${res.initial_status}). Auto-refreshing every 15 seconds.`);
+
+        await refreshAll();
+        startPolling();
+        switchTab("tab-status");
+    } catch (err) {
+        showError(err.message);
+    }
+});
+
+document.getElementById("refresh-now").addEventListener("click", refreshAll);
+
+document.getElementById("stop-monitoring").addEventListener("click", async () => {
+    if (!state.journeyId) return;
+
+    try {
+        await api(`/journeys/${encodeURIComponent(state.journeyId)}/stop`, {
+            method: "POST"
+        });
+
+        stopPolling();
+        updateControls(false);
+        showNotice("Monitoring stopped. The selected journey is saved.");
+    } catch (err) {
+        showError(err.message);
+    }
+});
+
+document.getElementById("resume-monitoring").addEventListener("click", async () => {
+    if (!state.journeyId) return;
+
+    try {
+        await api(`/journeys/${encodeURIComponent(state.journeyId)}/resume`, {
+            method: "POST"
+        });
+
+        updateControls(true);
+        showNotice("Monitoring resumed.");
+        await refreshAll();
+        startPolling();
+    } catch (err) {
+        showError(err.message);
+    }
+});
+
+document.getElementById("copy-id").addEventListener("click", async () => {
+    if (!state.journeyId) return;
+
+    await navigator.clipboard.writeText(state.journeyId);
+    showNotice("Journey ID copied.");
+});
+
+document.getElementById("apply-delay").addEventListener("click", async () => {
+    clearError();
+
+    const type = document.getElementById("upd-type").value;
+    const delay = Number(document.getElementById("upd-delay").value);
+    const num = type === "first" ? state.firstNum : state.connNum;
+
+    try {
+        await api(`/trains/${encodeURIComponent(num)}/update`, {
+            method: "PATCH",
+            body: JSON.stringify({
+                journey_date: state.journeyDate,
+                train_type: type,
+                delay_minutes: delay
+            })
+        });
+
+        showNotice(`Updated ${type} train (${num}) delay to ${delay} min.`);
+        await refreshAll();
+    } catch (err) {
+        showError(err.message);
+    }
+});
+
+document.getElementById("add-alt").addEventListener("click", async () => {
+    clearError();
+
+    const num = document.getElementById("alt-num").value.trim();
+    const name = document.getElementById("alt-name").value.trim();
+    const dep = document.getElementById("alt-dep").value;
+    const delay = Number(document.getElementById("alt-delay").value);
+
+    if (!num || !name || !dep) {
+        return showError("Fill train #, name, and departure.");
+    }
+
+    state.candidates.push({
+        train_number: num,
+        name,
+        scheduled_departure: toIso(dep),
+        delay_minutes: delay
+    });
+
+    try {
+        await api(`/journeys/${encodeURIComponent(state.journeyId)}/alternatives`, {
+            method: "POST",
+            body: JSON.stringify({ candidates: state.candidates })
+        });
+
+        document.getElementById("alt-num").value = "";
+        document.getElementById("alt-name").value = "";
+
+        showNotice(`Added alternative ${num} (${name}).`);
+        await refreshAll();
+    } catch (err) {
+        showError(err.message);
+    }
+});
+
+// Sensible defaults, followed by restoration of any saved journey.
+(async function init() {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, "0");
+
+    const toLocal = d =>
+        `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+    document.getElementById("journey-date").value =
+        `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+
+    document.getElementById("first-arr").value =
+        toLocal(new Date(now.getTime() + 60 * 60000));
+
+    document.getElementById("conn-dep").value =
+        toLocal(new Date(now.getTime() + 120 * 60000));
+
+    document.getElementById("alt-dep").value =
+        toLocal(new Date(now.getTime() + 180 * 60000));
+
+    updateControls(false);
+    await restoreSelectedJourney();
+})();
+</script>
+</body>
+</html>
+
