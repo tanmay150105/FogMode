@@ -26,3 +26,4 @@ fogmode_verification_*.md
 # AWS CLI installation files
 /aws/
 /awscliv2.zip
+fogmode-lambda.zip
