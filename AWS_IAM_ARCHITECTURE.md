@@ -1,8 +1,8 @@
 # FogMode – AWS IAM Architecture & Permissions
 
-This document describes the AWS Identity and Access Management (IAM) architecture implemented for FogMode.
+This document describes the current AWS Identity and Access Management (IAM) architecture implemented for FogMode.
 
-It explains the IAM users, roles, policies, permissions, trust relationships, and how they connect to the AWS services used by FogMode.
+It explains the active IAM role, its permissions, trust relationship, and how it connects to the AWS services used by FogMode. It also records the deployment IAM resources that were retired after infrastructure setup.
 
 **Audit date:** December 21, 2026  
 **AWS Region:** `ap-south-1`
@@ -11,14 +11,62 @@ It explains the IAM users, roles, policies, permissions, trust relationships, an
 
 ## 1. Architecture Overview
 
-FogMode uses two separate IAM roles for different responsibilities:
+FogMode currently uses one active IAM role for its AWS runtime operations:
 
-1. **Deployment Role:** Used to manage and configure AWS infrastructure.
-2. **Lambda Execution Role:** Used by the Lambda function to access application resources during execution.
+1. **Lambda Execution Role:** Provides the permissions required by the monitoring Lambda function to access DynamoDB, publish SNS notifications, and write CloudWatch logs.
 
-This separation follows the principle of least privilege: deployment permissions and application runtime permissions are kept separate.
+The deployment IAM identity and deployment role originally created for infrastructure management have been removed. They are not required for the currently deployed Lambda runtime.
 
-### Permission Flow
+### Current Permission Flow
+
+```text
+                 EventBridge
+                      |
+                      | Scheduled invocation
+                      v
+              FogModeMonitor
+                 (Lambda)
+                      |
+                      | Assumes
+                      v
+          FogModeLambdaExecutionRole
+                      |
+          +-----------+-----------+
+          |           |           |
+          v           v           v
+       DynamoDB      SNS       CloudWatch
+    FogModeJourneys RiskAlerts    Logs
+          |           |           |
+          |           |           |
+          +-----------+-----------+
+              Permissions
+          FogModeLambdaAccessPolicy
+          AWSLambdaBasicExecutionRole
+```
+
+The Lambda service assumes `FogModeLambdaExecutionRole` when executing the function.
+
+EventBridge invokes the Lambda function through its configured target and Lambda resource-based invocation permission. It does not use the retired deployment role.
+
+---
+
+## 2. Retired Deployment IAM Resources
+
+The following IAM resources were originally created to provide a separate deployment identity and infrastructure-management permissions.
+
+They were subsequently removed because deployment operations were performed through the AWS root account's CloudShell session, and the dedicated deployment identity was not needed for the deployed application's runtime.
+
+| Resource type | Name | Status |
+|---|---|---|
+| IAM User | `FogModeDeployUser` | Deleted |
+| IAM Role | `FogModeDeploymentRole` | Deleted |
+| Customer-managed Policy | `FogModeDeploymentPolicy` | Deleted |
+| Customer-managed Policy | `FogModeAssumeRolePolicy` | Deleted |
+| AWS-managed Policy | `IAMUserChangePassword` | Detached from deleted user |
+
+### Original Deployment Architecture
+
+The original permission flow was:
 
 ```text
 FogModeDeployUser
@@ -33,242 +81,17 @@ FogModeDeploymentRole
        | Infrastructure management
        |
        | iam:PassRole
-       | Restricted to lambda.amazonaws.com
        v
 FogModeLambdaExecutionRole
-       |
-       | FogModeLambdaAccessPolicy
-       |
-       +----------------------+
-       |                      |
-       v                      v
- FogModeJourneys        FogModeRiskAlerts
-   (DynamoDB)                (SNS)
-
-       CloudWatch Logs
-              ^
-              |
- AWSLambdaBasicExecutionRole
 ```
 
-The Lambda service assumes `FogModeLambdaExecutionRole` when executing the function. The deployment role does not become the Lambda runtime identity.
+This deployment architecture is no longer active.
+
+**Important:** Removing these deployment resources does not remove the deployed Lambda function or its execution permissions. The Lambda execution role is retained independently.
 
 ---
 
-## 2. IAM User
-
-### FogModeDeployUser
-
-| Property | Value |
-|---|---|
-| Resource type | IAM User |
-| Name | `FogModeDeployUser` |
-| Attached policies | `FogModeAssumeRolePolicy`, `IAMUserChangePassword` |
-| Inline policies | None |
-| Created | December 20, 2026 |
-
-**Purpose:**
-
-A dedicated IAM identity intended for deployment operations.
-
-It does not directly receive the infrastructure-management permissions. Instead, it can assume `FogModeDeploymentRole`.
-
-### Attached policies
-
-- `FogModeAssumeRolePolicy`: Allows the user to assume the deployment role.
-- `IAMUserChangePassword`: AWS-managed policy that allows the IAM user to change its password.
-
----
-
-## 3. Deployment Role
-
-### FogModeDeploymentRole
-
-| Property | Value |
-|---|---|
-| Resource type | IAM Role |
-| Name | `FogModeDeploymentRole` |
-| Attached policy | `FogModeDeploymentPolicy` |
-| Inline policies | None |
-| Created | December 20, 2026 |
-
-**Purpose:**
-
-Provides permissions to deploy and manage FogMode infrastructure.
-
-### Trust Relationship
-
-The role currently trusts the AWS account root principal:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Principal": {
-        "AWS": "arn:aws:iam::ACCOUNT_ID:root"
-      },
-      "Action": "sts:AssumeRole",
-      "Condition": {}
-    }
-  ]
-}
-```
-
-This is account-level trust. The deployment user's attached policy separately grants permission to assume this particular role.
-
----
-
-## 4. FogModeDeploymentPolicy
-
-**Type:** Customer-managed IAM policy  
-**Attached to:** `FogModeDeploymentRole`  
-**Default version at audit:** `v2`
-
-This policy grants infrastructure-management permissions for specific FogMode resources.
-
-### A. DynamoDBManagement
-
-Resource:
-
-```text
-arn:aws:dynamodb:ap-south-1:ACCOUNT_ID:table/FogModeJourneys
-```
-
-Permissions:
-
-- `dynamodb:CreateTable`
-- `dynamodb:DescribeTable`
-- `dynamodb:UpdateTable`
-- `dynamodb:DeleteTable`
-- `dynamodb:PutItem`
-- `dynamodb:GetItem`
-- `dynamodb:UpdateItem`
-- `dynamodb:DeleteItem`
-- `dynamodb:Query`
-- `dynamodb:Scan`
-- `dynamodb:TagResource`
-- `dynamodb:UntagResource`
-
-**Purpose:** Manage the FogMode journey storage table and its records.
-
-### B. LambdaManagement
-
-Resource:
-
-```text
-arn:aws:lambda:ap-south-1:ACCOUNT_ID:function:FogModeMonitor
-```
-
-Permissions:
-
-- `lambda:CreateFunction`
-- `lambda:UpdateFunctionCode`
-- `lambda:UpdateFunctionConfiguration`
-- `lambda:GetFunction`
-- `lambda:GetFunctionConfiguration`
-- `lambda:DeleteFunction`
-- `lambda:AddPermission`
-- `lambda:RemovePermission`
-- `lambda:TagResource`
-- `lambda:UntagResource`
-
-**Purpose:** Deploy, configure, update and manage the FogMode monitoring Lambda function.
-
-### C. EventBridgeManagement
-
-Resource:
-
-```text
-arn:aws:events:ap-south-1:ACCOUNT_ID:rule/FogModeMonitorSchedule
-```
-
-Permissions:
-
-- `events:PutRule`
-- `events:DescribeRule`
-- `events:DeleteRule`
-- `events:PutTargets`
-- `events:RemoveTargets`
-- `events:ListTargetsByRule`
-- `events:EnableRule`
-- `events:DisableRule`
-- `events:TagResource`
-- `events:UntagResource`
-
-**Purpose:** Manage the scheduled invocation of the monitoring Lambda.
-
-### D. SNSManagement
-
-Resource:
-
-```text
-arn:aws:sns:ap-south-1:ACCOUNT_ID:FogModeRiskAlerts
-```
-
-Permissions:
-
-- `sns:CreateTopic`
-- `sns:GetTopicAttributes`
-- `sns:SetTopicAttributes`
-- `sns:DeleteTopic`
-- `sns:Subscribe`
-- `sns:Unsubscribe`
-- `sns:ListSubscriptionsByTopic`
-- `sns:Publish`
-- `sns:TagResource`
-- `sns:UntagResource`
-
-**Purpose:** Manage the risk-alert topic and its subscriptions.
-
-### E. LambdaExecutionRoleManagement
-
-Resource:
-
-```text
-arn:aws:iam::ACCOUNT_ID:role/FogModeLambdaExecutionRole
-```
-
-Permissions:
-
-- `iam:CreateRole`
-- `iam:GetRole`
-- `iam:PutRolePolicy`
-- `iam:GetRolePolicy`
-- `iam:DeleteRolePolicy`
-- `iam:AttachRolePolicy`
-- `iam:DetachRolePolicy`
-- `iam:ListAttachedRolePolicies`
-- `iam:UpdateAssumeRolePolicy`
-- `iam:TagRole`
-
-**Purpose:** Configure the execution role used by the Lambda function.
-
-### F. PassRoleOnlyToLambda
-
-Permission:
-
-```json
-{
-  "Effect": "Allow",
-  "Action": "iam:PassRole",
-  "Resource": "arn:aws:iam::ACCOUNT_ID:role/FogModeLambdaExecutionRole",
-  "Condition": {
-    "StringEquals": {
-      "iam:PassedToService": "lambda.amazonaws.com"
-    }
-  }
-}
-```
-
-**Purpose:** Allows the deployment role to assign the designated execution role to Lambda.
-
-The resource is restricted to `FogModeLambdaExecutionRole`, and the condition restricts the receiving service to Lambda.
-
----
-
-## 5. Lambda Execution Role
+## 3. Lambda Execution Role
 
 ### FogModeLambdaExecutionRole
 
@@ -280,12 +103,17 @@ The resource is restricted to `FogModeLambdaExecutionRole`, and the condition re
 | Inline policy | `FogModeLambdaAccessPolicy` |
 | AWS-managed policy | `AWSLambdaBasicExecutionRole` |
 | Created | December 21, 2026 |
+| Status | Active |
 
 **Purpose:**
 
 Provides runtime permissions to the `FogModeMonitor` Lambda function.
 
+The role separates application runtime permissions from infrastructure-management permissions.
+
 ### Trust Relationship
+
+The role trusts the AWS Lambda service:
 
 ```json
 {
@@ -302,11 +130,13 @@ Provides runtime permissions to the `FogModeMonitor` Lambda function.
 }
 ```
 
-This allows the AWS Lambda service to assume the role when executing the function.
+This allows AWS Lambda to assume the role when executing the function.
+
+The role is not intended to be assumed by an IAM deployment user.
 
 ---
 
-## 6. FogModeLambdaAccessPolicy
+## 4. FogModeLambdaAccessPolicy
 
 **Type:** Inline IAM policy  
 **Attached to:** `FogModeLambdaExecutionRole`
@@ -344,38 +174,55 @@ Permission:
 
 **Purpose:** Allows Lambda to publish risk notifications to the SNS topic.
 
-The execution role does not receive infrastructure-management permissions through this policy.
+The inline policy is scoped to the FogMode DynamoDB table and SNS topic.
+
+It does not grant infrastructure-management permissions such as creating or deleting tables, Lambda functions, or SNS topics.
 
 ---
 
-## 7. AWS-Managed Policies
+## 5. AWS-Managed Policy
 
-Two AWS-managed policies are also attached.
+### AWSLambdaBasicExecutionRole
 
-| Policy | Attached to | Purpose |
-|---|---|---|
-| `AWSLambdaBasicExecutionRole` | `FogModeLambdaExecutionRole` | Allows Lambda to write execution logs to CloudWatch Logs |
-| `IAMUserChangePassword` | `FogModeDeployUser` | Allows the IAM user to change its password |
+| Property | Value |
+|---|---|
+| Policy type | AWS-managed |
+| Attached to | `FogModeLambdaExecutionRole` |
+| Status | Active |
 
-These policies are maintained by AWS, not created by the FogMode project.
+**Purpose:**
+
+Allows the Lambda function to:
+
+- Create CloudWatch log groups when necessary.
+- Create log streams.
+- Write execution logs and error messages.
+
+The policy enables the Lambda function to write logs to its CloudWatch Logs group:
+
+```text
+/aws/lambda/FogModeMonitor
+```
+
+This is an AWS-managed policy, not a customer-created FogMode policy.
 
 ---
 
-## 8. Connection to AWS Services
+## 6. Connection to AWS Services
 
-The IAM resources control access to the following FogMode infrastructure:
+The active IAM permissions connect the Lambda function to the following FogMode infrastructure.
 
 | AWS Service | Resource | Permission source |
 |---|---|---|
-| DynamoDB | `FogModeJourneys` | Deployment policy and Lambda access policy |
-| Lambda | `FogModeMonitor` | Deployment policy |
-| EventBridge | `FogModeMonitorSchedule` | Deployment policy |
-| SNS | `FogModeRiskAlerts` | Deployment policy and Lambda access policy |
-| CloudWatch Logs | `/aws/lambda/FogModeMonitor` | AWSLambdaBasicExecutionRole |
+| DynamoDB | `FogModeJourneys` | `FogModeLambdaAccessPolicy` |
+| SNS | `FogModeRiskAlerts` | `FogModeLambdaAccessPolicy` |
+| CloudWatch Logs | `/aws/lambda/FogModeMonitor` | `AWSLambdaBasicExecutionRole` |
+| Lambda | `FogModeMonitor` | Execution role configured on the function |
+| EventBridge | `FogModeMonitorSchedule` | Scheduled target and Lambda invocation permission |
 
 ### Runtime Execution Flow
 
-1. EventBridge triggers `FogModeMonitor` on its configured schedule.
+1. EventBridge triggers `FogModeMonitor` according to its configured schedule.
 2. AWS Lambda assumes `FogModeLambdaExecutionRole`.
 3. Lambda reads monitored journeys from DynamoDB.
 4. The monitoring logic evaluates connection risks.
@@ -387,26 +234,25 @@ The IAM resources control access to the following FogMode infrastructure:
 
 ---
 
-## 9. IAM Resource Inventory
+## 7. Current IAM Resource Inventory
 
-| Resource type | Name | Created |
+The following table describes the IAM resources retained for FogMode.
+
+| Resource type | Name | Status |
 |---|---|---|
-| IAM User | `FogModeDeployUser` | Dec 20, 2026 |
-| IAM Role | `FogModeDeploymentRole` | Dec 20, 2026 |
-| IAM Role | `FogModeLambdaExecutionRole` | Dec 21, 2026 |
-| Managed Policy | `FogModeDeploymentPolicy` | Dec 20, 2026 |
-| Managed Policy | `FogModeAssumeRolePolicy` | Dec 20, 2026 |
-| Inline Policy | `FogModeLambdaAccessPolicy` | Attached to execution role |
-| AWS Managed Policy | `AWSLambdaBasicExecutionRole` | AWS-managed |
-| AWS Managed Policy | `IAMUserChangePassword` | AWS-managed |
+| IAM Role | `FogModeLambdaExecutionRole` | Active |
+| Inline Policy | `FogModeLambdaAccessPolicy` | Active |
+| AWS-managed Policy | `AWSLambdaBasicExecutionRole` | Active |
+
+No dedicated FogMode deployment IAM user, deployment role, or customer-managed deployment policy remains from the original setup.
 
 ---
 
-## 10. AWS CLI Inspection Commands
+## 8. AWS CLI Inspection Commands
 
-Run these commands in AWS CloudShell to inspect the configuration.
+Run these commands in AWS CloudShell to inspect the active IAM configuration.
 
-### List FogMode roles
+### List FogMode IAM roles
 
 ```bash
 aws iam list-roles \
@@ -414,49 +260,28 @@ aws iam list-roles \
   --output table
 ```
 
-### List FogMode users
+### Inspect Lambda execution role
 
 ```bash
-aws iam list-users \
-  --query "Users[?contains(UserName, 'FogMode')].[UserName,Arn,CreateDate]" \
-  --output table
-```
-
-### List FogMode managed policies
-
-```bash
-aws iam list-policies --scope Local \
-  --query "Policies[?contains(PolicyName, 'FogMode')].[PolicyName,Arn,DefaultVersionId,AttachmentCount]" \
-  --output table
-```
-
-### Inspect deployment role policies
-
-```bash
-aws iam list-attached-role-policies \
-  --role-name FogModeDeploymentRole
-
-aws iam list-role-policies \
-  --role-name FogModeDeploymentRole
-
-aws iam get-role \
-  --role-name FogModeDeploymentRole
-```
-
-### Inspect Lambda execution role policies
-
-```bash
-aws iam list-attached-role-policies \
-  --role-name FogModeLambdaExecutionRole
-
-aws iam list-role-policies \
-  --role-name FogModeLambdaExecutionRole
-
 aws iam get-role \
   --role-name FogModeLambdaExecutionRole
 ```
 
-### Inspect Lambda inline policy
+### Inspect attached managed policies
+
+```bash
+aws iam list-attached-role-policies \
+  --role-name FogModeLambdaExecutionRole
+```
+
+### Inspect inline policies
+
+```bash
+aws iam list-role-policies \
+  --role-name FogModeLambdaExecutionRole
+```
+
+### Inspect Lambda inline permissions
 
 ```bash
 aws iam get-role-policy \
@@ -464,78 +289,83 @@ aws iam get-role-policy \
   --policy-name FogModeLambdaAccessPolicy
 ```
 
-### Inspect deployment user's attached policies
+### Verify retired IAM resources
+
+Check that the old deployment user no longer exists:
 
 ```bash
-aws iam list-attached-user-policies \
+aws iam get-user \
   --user-name FogModeDeployUser
 ```
 
-### Inspect deployment policy version
+Check that the old deployment role no longer exists:
 
-First retrieve the default version:
+```bash
+aws iam get-role \
+  --role-name FogModeDeploymentRole
+```
+
+Check that the old deployment policies no longer exist:
 
 ```bash
 aws iam get-policy \
-  --policy-arn arn:aws:iam::ACCOUNT_ID:policy/FogModeDeploymentPolicy \
-  --query 'Policy.DefaultVersionId' \
-  --output text
+  --policy-arn arn:aws:iam::ACCOUNT_ID:policy/FogModeDeploymentPolicy
+
+aws iam get-policy \
+  --policy-arn arn:aws:iam::ACCOUNT_ID:policy/FogModeAssumeRolePolicy
 ```
 
-Then inspect that version:
+For deleted resources, AWS should return `NoSuchEntity`.
 
-```bash
-aws iam get-policy-version \
-  --policy-arn arn:aws:iam::ACCOUNT_ID:policy/FogModeDeploymentPolicy \
-  --version-id v2
-```
-
-Replace `ACCOUNT_ID` with your AWS account ID. Always use the currently returned default version rather than assuming it remains `v2`.
+Replace `ACCOUNT_ID` with your AWS account ID.
 
 ---
 
-## 11. Security Considerations and Future Improvements
+## 9. Security Considerations and Future Improvements
 
-The current IAM architecture is functional and resource-scoped, but there are improvements to consider before production use.
+The current IAM configuration separates application runtime permissions from infrastructure administration.
 
-1. **Deployment role trust:** The deployment role currently trusts the account root principal. Consider restricting trust to the intended deployment identity.
-2. **Deletion permissions:** The deployment policy allows deletion of the named FogMode resources. Keep these permissions only if deployment and cleanup workflows need them.
-3. **Execution-role management:** The deployment role can modify the Lambda execution role's permissions and trust policy. Protect access to the deployment role.
-4. **Unused permissions:** Review whether `GetItem` and `UpdateItem` are required by the current Lambda implementation.
-5. **CloudWatch:** Monitor Lambda execution errors and unexpected invocation patterns.
-6. **Scheduled execution:** Disable the EventBridge schedule when continuous testing is unnecessary to avoid unnecessary invocations and associated costs.
-7. **Credential security:** Never commit AWS access keys, secret keys, session tokens or passwords to GitHub.
+Consider the following security practices:
 
-Do not remove IAM resources without first checking their attachments and dependencies.
+1. **Least privilege:** Keep the Lambda execution role limited to the DynamoDB, SNS, and CloudWatch permissions actually required by the function.
+2. **Execution-role trust:** Preserve the trust relationship with `lambda.amazonaws.com`.
+3. **Permission review:** Periodically check whether `GetItem` and `UpdateItem` are still required by the current Lambda implementation.
+4. **Credential security:** Never commit AWS access keys, secret keys, session tokens, or passwords to GitHub.
+5. **Administrative access:** Use an appropriately secured administrative identity for future infrastructure changes. Avoid routine root-account usage.
+6. **CloudWatch monitoring:** Monitor Lambda execution errors and unexpected invocation patterns.
+7. **Scheduled execution:** Disable the EventBridge schedule when continuous testing is unnecessary to avoid unnecessary invocations and associated costs.
+8. **Resource cleanup:** Before removing any IAM role or policy, inspect its attachments and dependencies.
+
+The retired deployment IAM resources are not required for normal FogMode runtime operations.
 
 ---
 
-## 12. Maintenance Checklist
+## 10. Maintenance Checklist
 
 When returning to FogMode AWS infrastructure, verify:
 
-- [ ] Deployment user exists.
-- [ ] Deployment user has `FogModeAssumeRolePolicy`.
-- [ ] Deployment role has `FogModeDeploymentPolicy`.
-- [ ] Deployment role trust relationship is as intended.
-- [ ] Lambda execution role trusts `lambda.amazonaws.com`.
-- [ ] Lambda execution role has `FogModeLambdaAccessPolicy`.
-- [ ] Lambda execution role has `AWSLambdaBasicExecutionRole`.
-- [ ] DynamoDB table ARN matches the policies.
-- [ ] SNS topic ARN matches the policies.
-- [ ] EventBridge target points to the correct Lambda function.
+- [ ] `FogModeLambdaExecutionRole` exists.
+- [ ] The role trusts `lambda.amazonaws.com`.
+- [ ] `FogModeLambdaAccessPolicy` is attached as an inline policy.
+- [ ] `AWSLambdaBasicExecutionRole` is attached.
+- [ ] DynamoDB permissions reference the correct `FogModeJourneys` table.
+- [ ] SNS permissions reference the correct `FogModeRiskAlerts` topic.
+- [ ] EventBridge target points to `FogModeMonitor`.
+- [ ] The Lambda function is configured to use `FogModeLambdaExecutionRole`.
 - [ ] Lambda execution logs are available in CloudWatch.
 - [ ] AWS billing and resource usage are reviewed.
 
+The retired deployment user, deployment role, and deployment policies are not part of the current runtime architecture.
+
 ---
 
-## 13. Important Scope and Limitations
+## 11. Important Scope and Limitations
 
-This document records the IAM configuration audited on December 21, 2026.
+This document records the FogMode IAM configuration audited on December 21, 2026, including the subsequent cleanup of the unused deployment IAM resources.
 
-It describes the permission architecture and the resources connected to it. It does not establish that every AWS resource is permanently deployed or that permissions have not changed since the audit.
+It describes the intended active IAM configuration and the relationships between the permissions and AWS services. It does not establish that every AWS resource is permanently deployed or that permissions have not changed since the audit.
 
-The current AWS integration provides scheduled serverless monitoring using stored journey estimates. It does not provide live railway API integration, seat availability, ticket booking or automatic rebooking.
+The current AWS integration provides scheduled serverless monitoring using stored journey estimates. It does not provide live railway API integration, seat availability, ticket booking, or automatic rebooking.
 
 For the complete application architecture and setup instructions, see the main project [README.md](README.md).
 
