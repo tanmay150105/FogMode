@@ -1,80 +1,21 @@
-import asyncio
-from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
+
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from backend.monitor import (MONITOR_INTERVAL_SECONDS,run_monitoring_cycle,record_risk_evaluation)
+
+from backend.monitor import record_risk_evaluation
 from backend.risk_engine import calculate_connection_risk
-from backend.storage import load_journeys, save_journeys
+from backend.storage import (
+    load_journeys,
+    get_journey as fetch_journey,
+    create_journey,
+    update_journey as save_journey,
+    delete_journey as remove_journey,
+)
 from backend.train_data import get_connection_data
 from backend.alternatives import evaluate_alternatives
-
-
-# Load previously saved journeys when the API starts.
-MONITORED_JOURNEYS = load_journeys()
-MONITOR_DIAGNOSTICS = {
-    "running": False,
-    "last_cycle_at": None,
-    "last_checked": 0,
-    "last_transitions": 0,
-    "total_cycles": 0,
-    "last_error": None,
-}
-
-
-async def tracked_monitor_loop(interval_seconds=MONITOR_INTERVAL_SECONDS):
-    MONITOR_DIAGNOSTICS["running"] = True
-
-    try:
-        while True:
-            try:
-                result = run_monitoring_cycle(MONITORED_JOURNEYS)
-
-                MONITOR_DIAGNOSTICS.update({
-                    "last_cycle_at": datetime.now(timezone.utc).isoformat(),
-                    "last_checked": result["checked"],
-                    "last_transitions": result["transitions"],
-                    "total_cycles": MONITOR_DIAGNOSTICS["total_cycles"] + 1,
-                    "last_error": None,
-                })
-
-            except Exception as exc:
-                MONITOR_DIAGNOSTICS["last_error"] = str(exc)
-
-            await asyncio.sleep(interval_seconds)
-
-    except asyncio.CancelledError:
-        raise
-
-    finally:
-        MONITOR_DIAGNOSTICS["running"] = False
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    monitor_task = asyncio.create_task(
-        tracked_monitor_loop(MONITOR_INTERVAL_SECONDS)
-    )
-
-    try:
-        yield
-    finally:
-        monitor_task.cancel()
-
-        try:
-            await monitor_task
-        except asyncio.CancelledError:
-            pass
-
-app = FastAPI(
-    title="Fog Mode API",
-    description="Smart train connection protection assistant",
-    version="1.1",
-    lifespan=lifespan,
-)
-
+from fastapi.middleware.cors import CORSMiddleware
 
 class FirstTrainInput(BaseModel):
     train_number: str
@@ -82,6 +23,41 @@ class FirstTrainInput(BaseModel):
     scheduled_arrival: datetime
     delay_minutes: int = Field(default=0, ge=0, le=600)
 
+app = FastAPI(
+    title="Fog Mode API",
+    description="Smart train connection protection assistant",
+    version="1.2",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://fluffy-custard-5f177c.netlify.app",
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+def read_journey(journey_id):
+    journey, version = fetch_journey(journey_id)
+
+    if journey is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Journey not found",
+        )
+
+    return journey, version
+
+
+def persist_journey(journey_id, journey, version):
+    try:
+        return save_journey(journey_id, journey, version)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error),
+        )
 
 class ConnectingTrainInput(BaseModel):
     train_number: str
@@ -128,21 +104,24 @@ class JourneyAlternativesInput(BaseModel):
 @app.get("/")
 def home():
     return {
-        "message": "Fog Mode API is running",
+        "message": "FogMode API is running",
         "data_source": "user_provided",
-        "background_monitoring": True,
-        "monitor_interval_seconds": MONITOR_INTERVAL_SECONDS,
+        "background_monitoring": False,
+        "monitoring": "managed_by_eventbridge_lambda",
     }
 
 @app.get("/monitor/health")
 def monitor_health():
+    journeys = load_journeys()
+    active_count = sum(
+        1 for journey in journeys.values()
+        if journey.get("monitoring", True)
+    )
+
     return {
-        **MONITOR_DIAGNOSTICS,
-        "interval_seconds": MONITOR_INTERVAL_SECONDS,
-        "monitored_journeys": sum(
-            1 for journey in MONITORED_JOURNEYS.values()
-            if journey.get("monitoring", True)
-        ),
+        "status": "healthy",
+        "monitoring": "managed_by_eventbridge_lambda",
+        "active_journeys": active_count,
     }
 
 @app.post("/check-connection")
@@ -230,8 +209,7 @@ def start_monitoring(journey: JourneyRequest):
             checked_at=created_at,
         )
 
-        MONITORED_JOURNEYS[journey_id] = new_journey
-        save_journeys(MONITORED_JOURNEYS)
+        create_journey(journey_id, new_journey)
 
         return {
             "message": "Journey monitoring started",
@@ -251,7 +229,7 @@ def start_monitoring(journey: JourneyRequest):
 def list_journeys():
     result = []
 
-    for journey_id, journey in MONITORED_JOURNEYS.items():
+    for journey_id, journey in load_journeys().items():
         first_train = journey["first_train"]
         connecting_train = journey["connecting_train"]
 
@@ -295,7 +273,7 @@ def list_journeys():
 
 @app.get("/journeys/{journey_id}")
 def get_journey(journey_id: str):
-    journey = MONITORED_JOURNEYS.get(journey_id)
+    journey, version = read_journey(journey_id)
 
     if journey is None:
         raise HTTPException(status_code=404, detail="Journey not found")
@@ -308,7 +286,7 @@ def get_journey(journey_id: str):
 
 @app.post("/journeys/{journey_id}/stop")
 def stop_monitoring(journey_id: str):
-    journey = MONITORED_JOURNEYS.get(journey_id)
+    journey, version = read_journey(journey_id)
 
     if journey is None:
         raise HTTPException(status_code=404, detail="Journey not found")
@@ -322,7 +300,7 @@ def stop_monitoring(journey_id: str):
     journey["monitoring"] = False
     journey["stopped_at"] = datetime.now(timezone.utc).isoformat()
 
-    save_journeys(MONITORED_JOURNEYS)
+    persist_journey(journey_id, journey, version)
 
     return {
         "message": "Journey monitoring stopped",
@@ -334,7 +312,7 @@ def stop_monitoring(journey_id: str):
 
 @app.post("/journeys/{journey_id}/resume")
 def resume_monitoring(journey_id: str):
-    journey = MONITORED_JOURNEYS.get(journey_id)
+    journey, version = read_journey(journey_id)
 
     if journey is None:
         raise HTTPException(status_code=404, detail="Journey not found")
@@ -348,7 +326,7 @@ def resume_monitoring(journey_id: str):
     journey["monitoring"] = True
     journey["resumed_at"] = datetime.now(timezone.utc).isoformat()
 
-    save_journeys(MONITORED_JOURNEYS)
+    persist_journey(journey_id, journey, version)
 
     return {
         "message": "Journey monitoring resumed",
@@ -360,13 +338,12 @@ def resume_monitoring(journey_id: str):
 
 @app.delete("/journeys/{journey_id}")
 def delete_journey(journey_id: str):
-    journey = MONITORED_JOURNEYS.get(journey_id)
+    journey, version = read_journey(journey_id)
 
     if journey is None:
         raise HTTPException(status_code=404, detail="Journey not found")
 
-    del MONITORED_JOURNEYS[journey_id]
-    save_journeys(MONITORED_JOURNEYS)
+    remove_journey(journey_id, version)
 
     return {
         "message": "Journey deleted successfully",
@@ -375,23 +352,18 @@ def delete_journey(journey_id: str):
 
 @app.delete("/storage")
 def clear_storage():
-    deleted_count = len(MONITORED_JOURNEYS)
-
-    MONITORED_JOURNEYS.clear()
-    save_journeys(MONITORED_JOURNEYS)
-
-    return {
-        "message": "All storage cleared successfully",
-        "deleted_journeys": deleted_count,
-        "remaining_journeys": len(MONITORED_JOURNEYS),
-    }
+    raise HTTPException(
+        status_code=403,
+        detail="Clearing all journey data is disabled",
+    )
 
 @app.patch("/trains/{train_number}/update")
 def update_train(train_number: str, update: TrainUpdate):
     updated_at = datetime.now(timezone.utc).isoformat()
     affected = []
 
-    for journey_id, journey in MONITORED_JOURNEYS.items():
+    for journey_id in load_journeys():
+        journey, version = read_journey(journey_id)
         if not journey.get("monitoring", True):
             continue
 
@@ -496,14 +468,12 @@ def update_train(train_number: str, update: TrainUpdate):
             "status_changed": status_changed,
             "risk": risk,
         })
-
+        persist_journey(journey_id, journey, version)
     if not affected:
         raise HTTPException(
             status_code=404,
             detail="No active journeys found for this train, date and train type",
         )
-
-    save_journeys(MONITORED_JOURNEYS)
 
     return {
         "message": "Train updated and affected journeys recalculated",
@@ -517,13 +487,7 @@ def update_train(train_number: str, update: TrainUpdate):
 
 @app.get("/journeys/{journey_id}/status")
 def get_monitoring_status(journey_id: str):
-    journey = MONITORED_JOURNEYS.get(journey_id)
-
-    if journey is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Monitored journey not found",
-        )
+    journey, version = read_journey(journey_id)
 
     if not journey.get("monitoring", True):
         raise HTTPException(
@@ -579,7 +543,7 @@ def get_monitoring_status(journey_id: str):
             checked_at=checked_at,
         )
         if changed:
-            save_journeys(MONITORED_JOURNEYS)
+            persist_journey(journey_id, journey, version)
 
         return {
             "journey_id": journey_id,
@@ -612,7 +576,7 @@ def get_monitoring_status(journey_id: str):
 
 @app.get("/journeys/{journey_id}/events")
 def get_journey_events(journey_id: str):
-    journey = MONITORED_JOURNEYS.get(journey_id)
+    journey, version = read_journey(journey_id)
     if journey is None:
         raise HTTPException(status_code=404, detail="Journey not found")
 
@@ -631,7 +595,7 @@ def list_notifications(
 ):
     results = []
 
-    for jid, journey in MONITORED_JOURNEYS.items():
+    for jid, journey in load_journeys().items():
         if journey_id and jid != journey_id:
             continue
         for note in journey.get("notifications", []):
@@ -649,18 +613,26 @@ def list_notifications(
 
 @app.post("/notifications/{notification_id}/read")
 def mark_notification_read(notification_id: str):
-    for journey in MONITORED_JOURNEYS.values():
+    journeys = load_journeys()
+
+    for journey_id in journeys:
+        journey, version = read_journey(journey_id)
+
         for note in journey.get("notifications", []):
             if note["notification_id"] == notification_id:
                 note["read"] = True
-                save_journeys(MONITORED_JOURNEYS)
+                persist_journey(journey_id, journey, version)
+
                 return {
                     "message": "Notification marked as read",
                     "notification_id": notification_id,
                     "read": True,
                 }
 
-    raise HTTPException(status_code=404, detail="Notification not found")
+    raise HTTPException(
+        status_code=404,
+        detail="Notification not found",
+    )
 
 @app.post("/alternatives/rank")
 def rank_alternatives(payload: AlternativeRankRequest):
@@ -677,7 +649,7 @@ def rank_alternatives(payload: AlternativeRankRequest):
 @app.post("/journeys/{journey_id}/alternatives")
 def save_journey_alternatives(journey_id: str, payload: JourneyAlternativesInput):
     """Attach caller-supplied candidate connecting trains to a monitored journey."""
-    journey = MONITORED_JOURNEYS.get(journey_id)
+    journey, version = read_journey(journey_id)
     if journey is None:
         raise HTTPException(status_code=404, detail="Journey not found")
 
@@ -689,7 +661,7 @@ def save_journey_alternatives(journey_id: str, payload: JourneyAlternativesInput
 
     candidates = [c.model_dump(mode="json") for c in payload.candidates]
     journey["candidate_alternatives"] = candidates
-    save_journeys(MONITORED_JOURNEYS)
+    persist_journey(journey_id, journey, version)
 
     return {
         "message": "Candidate alternatives saved",
@@ -704,7 +676,7 @@ def get_journey_alternatives(journey_id: str):
     Dynamically evaluate and rank candidate connecting trains attached to a journey
     against the first train's latest estimated arrival.
     """
-    journey = MONITORED_JOURNEYS.get(journey_id)
+    journey, version = read_journey(journey_id)
     if journey is None:
         raise HTTPException(status_code=404, detail="Journey not found")
 
@@ -733,9 +705,3 @@ def get_journey_alternatives(journey_id: str):
         "first_train_estimated_arrival": train_data["estimated_arrival"].isoformat(),
         **result,
     }
-
-app.mount(
-    "/app",
-    StaticFiles(directory="frontend", html=True),
-    name="frontend",
-)

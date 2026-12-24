@@ -2,14 +2,11 @@ import asyncio
 import os
 from datetime import datetime, timezone
 from uuid import uuid4
-
 from backend.risk_engine import calculate_connection_risk
-from backend.storage import save_journeys
+from backend.storage import load_journeys, get_journey, update_journey
 from backend.train_data import get_connection_data
 
-
 MONITOR_INTERVAL_SECONDS = int(os.getenv("MONITOR_INTERVAL_SECONDS", "15"))
-
 
 def _latest_update_timestamp(journey: dict) -> str | None:
     update_logs = journey.get("update_logs", [])
@@ -146,14 +143,21 @@ def record_risk_evaluation(
 
 
 
-def run_monitoring_cycle(monitored_journeys: dict) -> dict:
-    """Evaluate active journeys while preventing stale estimates from changing risk."""
+def run_monitoring_cycle(monitored_journeys: dict | None = None) -> dict:
+    """Evaluate and persist active journeys independently."""
     checked = 0
     transitions = 0
     stale_skipped = 0
-    dirty = False
 
-    for journey_id, journey in list(monitored_journeys.items()):
+    # Always load the latest journeys from storage.
+    journeys = load_journeys()
+
+    for journey_id in journeys:
+        journey, version = get_journey(journey_id)
+
+        if journey is None:
+            continue
+
         if not journey.get("monitoring", True):
             continue
 
@@ -172,7 +176,6 @@ def run_monitoring_cycle(monitored_journeys: dict) -> dict:
 
             checked += 1
 
-            # Stale estimates must not overwrite the last known risk.
             if train_data["is_stale"]:
                 timestamp = datetime.now(timezone.utc).isoformat()
 
@@ -186,7 +189,7 @@ def run_monitoring_cycle(monitored_journeys: dict) -> dict:
                 }
 
                 stale_skipped += 1
-                dirty = True
+                update_journey(journey_id, journey, version)
                 continue
 
             risk = calculate_connection_risk(
@@ -205,22 +208,19 @@ def run_monitoring_cycle(monitored_journeys: dict) -> dict:
             )
 
             if changed:
-                dirty = True
+                update_journey(journey_id, journey, version)
+
                 if event and event["event_type"] == "risk_transition":
                     transitions += 1
 
         except (ValueError, KeyError):
             continue
 
-    if dirty:
-        save_journeys(monitored_journeys)
-
     return {
         "checked": checked,
         "transitions": transitions,
         "stale_skipped": stale_skipped,
     }
-
 
 async def monitor_loop(monitored_journeys: dict, interval_seconds: int = MONITOR_INTERVAL_SECONDS):
     """Lightweight asyncio background loop running while the FastAPI server is alive."""

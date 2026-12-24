@@ -1,9 +1,9 @@
-
 import json
 import os
 from decimal import Decimal
 from pathlib import Path
-
+from threading import RLock
+from botocore.exceptions import ClientError
 
 DATA_FILE = (
     Path(__file__).resolve().parent.parent
@@ -11,10 +11,11 @@ DATA_FILE = (
     / "journeys.json"
 )
 
+_json_lock = RLock()
+
 
 def _storage_mode():
     return os.getenv("FOGMODE_STORAGE", "json").lower()
-
 
 def _get_dynamodb_table():
     import boto3
@@ -24,6 +25,7 @@ def _get_dynamodb_table():
         or os.getenv("AWS_DEFAULT_REGION")
         or "ap-south-1"
     )
+
     table_name = os.getenv(
         "DYNAMODB_TABLE_NAME",
         "FogModeJourneys",
@@ -31,7 +33,6 @@ def _get_dynamodb_table():
 
     dynamodb = boto3.resource("dynamodb", region_name=region)
     return dynamodb.Table(table_name)
-
 
 def _to_dynamodb(value):
     if isinstance(value, float):
@@ -47,7 +48,6 @@ def _to_dynamodb(value):
         return [_to_dynamodb(item) for item in value]
 
     return value
-
 
 def _from_dynamodb(value):
     if isinstance(value, Decimal):
@@ -66,12 +66,12 @@ def _from_dynamodb(value):
 
     return value
 
+# ---------- JSON storage ----------
 
 def _load_from_json():
     DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     if not DATA_FILE.exists():
-        DATA_FILE.write_text("{}", encoding="utf-8")
         return {}
 
     try:
@@ -80,9 +80,8 @@ def _load_from_json():
 
     except json.JSONDecodeError as error:
         raise RuntimeError(
-            f"Journey storage file contains invalid JSON: {error}"
+            f"Invalid journey JSON: {error}"
         )
-
 
 def _save_to_json(journeys):
     DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -94,79 +93,213 @@ def _save_to_json(journeys):
 
     temporary_file.replace(DATA_FILE)
 
+# ---------- Common storage operations ----------
 
-def _load_from_dynamodb():
-    table = _get_dynamodb_table()
-    journeys = {}
+def load_journeys():
+    """Load all journeys."""
 
-    response = table.scan()
+    if _storage_mode() == "dynamodb":
+        table = _get_dynamodb_table()
+        journeys = {}
 
-    while True:
-        for item in response.get("Items", []):
-            journey_id = item["journey_id"]
-            journeys[journey_id] = _from_dynamodb(item["journey"])
+        response = table.scan()
 
-        last_key = response.get("LastEvaluatedKey")
-        if not last_key:
-            break
+        while True:
+            for item in response.get("Items", []):
+                journeys[item["journey_id"]] = _from_dynamodb(
+                    item["journey"]
+                )
 
-        response = table.scan(ExclusiveStartKey=last_key)
+            last_key = response.get("LastEvaluatedKey")
 
-    return journeys
+            if not last_key:
+                break
 
-
-def _save_to_dynamodb(journeys):
-    table = _get_dynamodb_table()
-
-    # Find existing journey IDs so deleted local entries
-    # can also be deleted from DynamoDB.
-    existing_ids = set()
-    response = table.scan(
-        ProjectionExpression="journey_id"
-    )
-
-    while True:
-        for item in response.get("Items", []):
-            existing_ids.add(item["journey_id"])
-
-        last_key = response.get("LastEvaluatedKey")
-        if not last_key:
-            break
-
-        response = table.scan(
-            ProjectionExpression="journey_id",
-            ExclusiveStartKey=last_key,
-        )
-
-    current_ids = set(journeys.keys())
-
-    with table.batch_writer(
-        overwrite_by_pkeys=["journey_id"]
-    ) as batch:
-        for journey_id in existing_ids - current_ids:
-            batch.delete_item(
-                Key={"journey_id": journey_id}
+            response = table.scan(
+                ExclusiveStartKey=last_key
             )
 
-        for journey_id, journey in journeys.items():
-            batch.put_item(
+        return journeys
+
+    with _json_lock:
+        return _load_from_json()
+
+def get_journey(journey_id):
+    """
+    Return (journey, version).
+    Return (None, None) if the journey does not exist.
+    """
+
+    if _storage_mode() == "dynamodb":
+        table = _get_dynamodb_table()
+
+        response = table.get_item(
+            Key={"journey_id": journey_id}
+        )
+
+        item = response.get("Item")
+
+        if not item:
+            return None, None
+
+        return (
+            _from_dynamodb(item["journey"]),
+            int(item.get("version", 0)),
+        )
+
+    with _json_lock:
+        journeys = _load_from_json()
+        journey = journeys.get(journey_id)
+
+        if journey is None:
+            return None, None
+
+        return journey, 0
+
+
+def create_journey(journey_id, journey):
+    """Create a new journey without replacing an existing one."""
+
+    if _storage_mode() == "dynamodb":
+        table = _get_dynamodb_table()
+
+        try:
+            table.put_item(
                 Item={
                     "journey_id": journey_id,
                     "journey": _to_dynamodb(journey),
-                }
+                    "version": 1,
+                },
+                ConditionExpression="attribute_not_exists(journey_id)",
             )
 
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise ValueError("Journey already exists") from error
+            raise
 
-def load_journeys():
+        return 1
+
+    with _json_lock:
+        journeys = _load_from_json()
+
+        if journey_id in journeys:
+            raise ValueError("Journey already exists")
+
+        journeys[journey_id] = journey
+        _save_to_json(journeys)
+
+        return 0
+
+
+def update_journey(journey_id, journey, expected_version):
+    """
+    Update a journey only if its version has not changed.
+
+    Returns the new version.
+    Raises ValueError if the journey changed or disappeared.
+    """
+
     if _storage_mode() == "dynamodb":
-        return _load_from_dynamodb()
+        table = _get_dynamodb_table()
+        new_version = expected_version + 1
 
-    return _load_from_json()
+        try:
+            if expected_version == 0:
+                condition = (
+                    "attribute_exists(journey_id) AND attribute_not_exists(#version)"
+                )
+                values = None
+            else:
+                condition = "attribute_exists(journey_id) AND #version = :expected"
+                values = {":expected": expected_version}
+
+            kwargs = {
+                "Key": {"journey_id": journey_id},
+                "UpdateExpression": (
+                    "SET #journey = :journey, #version = :new_version"
+                ),
+                "ConditionExpression": condition,
+                "ExpressionAttributeNames": {
+                    "#journey": "journey",
+                    "#version": "version",
+                },
+                "ExpressionAttributeValues": {
+                    ":journey": _to_dynamodb(journey),
+                    ":new_version": new_version,
+                },
+            }
+
+            if values:
+                kwargs["ExpressionAttributeValues"].update(values)
+
+            table.update_item(**kwargs)
+
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise ValueError(
+                    "Journey was modified by another process. Reload and retry."
+                ) from error
+            raise
+
+        return new_version
+
+    with _json_lock:
+        journeys = _load_from_json()
+
+        if journey_id not in journeys:
+            raise ValueError("Journey not found")
+
+        journeys[journey_id] = journey
+        _save_to_json(journeys)
+
+        return 0
 
 
-def save_journeys(journeys):
+def delete_journey(journey_id, expected_version):
+    """Delete only the expected version of a journey."""
+
     if _storage_mode() == "dynamodb":
-        _save_to_dynamodb(journeys)
-    else:
+        table = _get_dynamodb_table()
+
+        try:
+            if expected_version == 0:
+                condition = (
+                    "attribute_exists(journey_id) AND attribute_not_exists(#version)"
+                )
+                values = None
+            else:
+                condition = "attribute_exists(journey_id) AND #version = :expected"
+                values = {":expected": expected_version}
+
+            kwargs = {
+                "Key": {"journey_id": journey_id},
+                "ConditionExpression": condition,
+                "ExpressionAttributeNames": {
+                    "#version": "version"
+                },
+            }
+
+            if values:
+                kwargs["ExpressionAttributeValues"] = values
+
+            table.delete_item(**kwargs)
+
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise ValueError(
+                    "Journey changed or no longer exists."
+                ) from error
+            raise
+
+        return
+
+    with _json_lock:
+        journeys = _load_from_json()
+
+        if journey_id not in journeys:
+            raise ValueError("Journey not found")
+
+        del journeys[journey_id]
         _save_to_json(journeys)
 

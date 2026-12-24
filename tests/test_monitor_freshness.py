@@ -1,3 +1,4 @@
+
 """Focused regression tests for stale-data monitoring behaviour."""
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -28,7 +29,6 @@ def make_journey(updated_at: str):
             "delay_minutes": 0,
             "data_source": "user_provided",
         },
-        # Existing known risk must not be overwritten by stale estimates.
         "history": [{"status": "safe", "checked_at": updated_at}],
         "events": [],
         "notifications": [],
@@ -37,13 +37,39 @@ def make_journey(updated_at: str):
 
 
 class TestStaleMonitoring(unittest.TestCase):
-    @patch("backend.monitor.save_journeys")
-    def test_stale_data_updates_freshness_but_not_risk_or_alerts(self, save):
+
+    def run_cycle_with_storage(self, journey_id, journey):
+        """Run one monitoring cycle with versioned storage mocked."""
+        patches = (
+            patch(
+                "backend.monitor.load_journeys",
+                return_value={journey_id: journey},
+            ),
+            patch(
+                "backend.monitor.get_journey",
+                return_value=(journey, 7),
+            ),
+            patch("backend.monitor.update_journey"),
+        )
+
+        return patches
+
+    def test_stale_data_updates_freshness_but_not_risk_or_alerts(self):
         old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
         journey = make_journey(old)
-        journeys = {"stale-test": journey}
 
-        result = run_monitoring_cycle(journeys)
+        with (
+            patch(
+                "backend.monitor.load_journeys",
+                return_value={"stale-test": journey},
+            ),
+            patch(
+                "backend.monitor.get_journey",
+                return_value=(journey, 7),
+            ),
+            patch("backend.monitor.update_journey") as update,
+        ):
+            result = run_monitoring_cycle()
 
         self.assertEqual(result["stale_skipped"], 1)
         self.assertEqual(result["transitions"], 0)
@@ -51,22 +77,31 @@ class TestStaleMonitoring(unittest.TestCase):
         self.assertEqual(journey["events"], [])
         self.assertEqual(journey["notifications"], [])
         self.assertTrue(journey["data_freshness"]["is_stale"])
-        save.assert_called_once_with(journeys)
+        update.assert_called_once_with("stale-test", journey, 7)
 
-    @patch("backend.monitor.save_journeys")
-    def test_fresh_data_can_create_a_risk_transition(self, save):
+    def test_fresh_data_can_create_a_risk_transition(self):
         fresh = datetime.now(timezone.utc).isoformat()
         journey = make_journey(fresh)
-        journeys = {"fresh-test": journey}
 
-        result = run_monitoring_cycle(journeys)
+        with (
+            patch(
+                "backend.monitor.load_journeys",
+                return_value={"fresh-test": journey},
+            ),
+            patch(
+                "backend.monitor.get_journey",
+                return_value=(journey, 7),
+            ),
+            patch("backend.monitor.update_journey") as update,
+        ):
+            result = run_monitoring_cycle()
 
         self.assertEqual(result["stale_skipped"], 0)
         self.assertEqual(result["transitions"], 1)
         self.assertEqual(journey["history"][-1]["status"], "likely_missed")
         self.assertEqual(len(journey["events"]), 1)
         self.assertEqual(len(journey["notifications"]), 1)
-        save.assert_called_once_with(journeys)
+        update.assert_called_once_with("fresh-test", journey, 7)
 
 
 if __name__ == "__main__":
