@@ -1,138 +1,137 @@
-# FogMode — Train Connection Risk & Protection System
+# FogMode --- Train Connection Risk & Protection System
 
-FogMode is a train connection monitoring system designed to help passengers understand whether they are likely to make a connecting train when their incoming train is delayed.
+FogMode is a train-connection monitoring application that helps
+passengers understand whether they are likely to make a connecting train
+when their incoming train is delayed.
 
-It evaluates connecting journeys using estimated arrival times, connecting train departure times, transfer duration, and uncertainty in train estimates. Based on this information, FogMode calculates connection risk, tracks changes in journey conditions, and identifies alternative connecting trains.
+It evaluates a journey using the estimated arrival time of the incoming
+train, the connecting train's departure time, the required transfer
+duration, and uncertainty in the arrival estimate. It calculates
+connection risk, records changes in risk status, generates
+notifications, and can rank alternative connecting trains using the
+information available to it.
 
-The system is designed around a simple idea:
+> **A train delay is not just a delay. It can affect every connection
+> that depends on that train arriving on time.**
 
-**A train delay is not just a delay. It can affect every connection that depends on that train arriving on time.**
+## Live application
 
-FogMode focuses on identifying that risk early enough for passengers to understand their situation and consider alternatives.
+-   **Frontend:** https://fluffy-custard-5f177c.netlify.app/
+-   **Backend API:** https://fogmode-api-ldtw.onrender.com/
+-   **Interactive API documentation:**
+    https://fogmode-api-ldtw.onrender.com/docs
+-   **Source repository:** https://github.com/tanmay150105/FogMode
 
----
+The frontend is served by Netlify. It sends API requests to the FastAPI
+backend hosted on Render. The deployed API uses Amazon DynamoDB for
+shared journey storage. AWS Lambda and EventBridge run the separate
+scheduled monitoring worker.
 
-## 1. Problem Statement
+## Public access and data policy
 
-Passengers travelling through multiple trains often depend on one train arriving before another train departs.
+The deployed FogMode API is **publicly accessible and currently does not
+require authentication**. This is an intentional choice for this
+demonstration project: it is designed around non-sensitive train-journey
+demonstration information and does not require users to submit
+passwords, payment details, identity documents, or other confidential
+personal information.
 
-For example:
+The public API can be accessed directly, independently of the frontend.
+CORS is a browser access policy, not authentication; it does not prevent
+someone from calling an API with another HTTP client.
 
-- A passenger travels from Station A to Station B.
-- At Station B, the passenger must transfer to another train.
-- The connecting train departs at a scheduled time.
-- The incoming train becomes delayed.
+Please keep submissions limited to non-sensitive demonstration or
+journey information. Do not submit confidential personal details,
+account credentials, payment information, or information that you would
+not want stored in the application. Public accessibility does not
+guarantee that every value entered by a user is itself public
+information. The project owner may change access controls or data
+handling as the project evolves.
 
-A delay does not automatically mean that the passenger will miss the connection. The actual outcome depends on several factors:
+## 1. Problem statement
 
-- Estimated arrival time of the incoming train.
-- Departure time of the connecting train.
-- Time required to transfer between trains.
-- Uncertainty in the arrival estimate.
-- Remaining time available before the connection departs.
+Passengers travelling through multiple trains often depend on one train
+arriving before another train departs. A delay to the incoming train can
+reduce the time available to transfer.
 
-A system that only compares scheduled arrival and departure times may not provide a sufficiently useful picture of the connection.
+Whether a connection can still be made depends on: - The incoming
+train's estimated arrival. - The connecting train's departure. - The
+time required to transfer. - Uncertainty in the arrival estimate. - The
+remaining transfer buffer.
 
-FogMode evaluates the available transfer time and its uncertainty to identify connections that may become difficult or impossible to make.
+A simple comparison of scheduled arrival and departure times does not
+fully represent this uncertainty. FogMode evaluates best-case and
+worst-case transfer conditions to communicate the risk more usefully.
 
 ### What FogMode aims to achieve
 
-1. Evaluate the risk of missing a connecting train.
-2. Identify changes in connection risk as estimates change.
-3. Monitor journeys in the background.
-4. Maintain a history of monitoring events.
-5. Generate notifications when relevant risk changes occur.
-6. Rank alternative connecting trains when the original connection becomes risky.
+1.  Evaluate the risk of missing a connecting train.
+2.  Detect changes in connection risk as estimates change.
+3.  Monitor stored journeys periodically.
+4.  Maintain journey event history.
+5.  Generate notifications for relevant risk changes.
+6.  Rank possible alternative connecting trains.
 
----
-
-## 2. Core Concept
-
-FogMode treats a connecting journey as a time-dependent risk evaluation problem.
-
-The system needs to understand how much time remains between the incoming train's estimated arrival and the connecting train's departure.
-
-The basic relationship is:
+## 2. Core concept
 
 **Available transfer time**
 
-`Connecting departure time - Estimated incoming arrival time`
+`Connecting train departure - Estimated incoming train arrival`
 
 **Transfer buffer**
 
 `Available transfer time - Required transfer duration`
 
-A positive buffer means some time remains after accounting for the required transfer duration. A negative buffer means the estimated arrival is later than the time needed to make the connection.
+A positive buffer means time remains after accounting for the transfer
+duration. A negative buffer means the estimated arrival leaves
+insufficient time for the required transfer.
 
-However, an estimated arrival time is not always certain. Therefore, FogMode considers best-case and worst-case transfer conditions rather than relying on only one estimate.
+Because an arrival estimate is uncertain, FogMode evaluates a range of
+possible conditions rather than treating one estimate as guaranteed.
 
-### Example
+## 3. Risk evaluation engine
 
-Consider the following hypothetical journey:
-
-| Parameter | Value |
-|---|---:|
-| Connecting station | Station B |
-| Incoming train estimated arrival | 10:30 AM |
-| Connecting train departure | 11:15 AM |
-| Required transfer duration | 15 minutes |
-| Available transfer time | 45 minutes |
-| Transfer buffer | 30 minutes |
-
-The passenger has 30 minutes remaining after accounting for the required transfer duration.
-
-If the incoming train's estimated arrival changes, the transfer buffer also changes. FogMode evaluates these changes to determine whether the connection remains safe.
-
----
-
-## 3. Risk Evaluation Engine
-
-The risk evaluation engine is the central part of FogMode.
-
-It takes journey information and train estimates as input and evaluates whether the passenger is likely to make the connection.
+The risk engine evaluates journey information and estimates to determine
+the connection's current risk.
 
 ### Inputs
 
-| Input | Description |
-|---|---|
-| Estimated arrival | Current estimated arrival time of the incoming train |
-| Connecting departure | Departure time of the connecting train |
-| Transfer duration | Time required to transfer between trains |
-| Uncertainty | Possible variation in the estimated arrival |
-| Estimate timestamp | When the train estimate was last updated |
-
-### Best-case and worst-case evaluation
-
-FogMode considers two possible arrival conditions:
-
-- **Best case:** The incoming train arrives earlier than the central estimate.
-- **Worst case:** The incoming train arrives later than the central estimate.
-
-This provides a range of possible transfer conditions.
-
-Instead of treating one estimated arrival as guaranteed, the system evaluates how much transfer time could remain under different conditions.
+  Input                  Description
+  ---------------------- -------------------------------------------------
+  Estimated arrival      Current estimated arrival of the incoming train
+  Connecting departure   Departure time of the connecting train
+  Transfer duration      Time required to transfer
+  Uncertainty            Possible variation in the arrival estimate
+  Estimate timestamp     When the estimate was last updated
 
 ### Risk statuses
 
-FogMode uses three primary risk statuses:
+  -----------------------------------------------------------------------
+  Status                              Meaning
+  ----------------------------------- -----------------------------------
+  `safe`                              The connection has sufficient
+                                      transfer time under the configured
+                                      evaluation rules.
 
-| Status | Meaning |
-|---|---|
-| `safe` | The connection currently has sufficient transfer time. |
-| `at_risk` | The worst-case transfer buffer falls below the configured 20-minute threshold. |
-| `likely_missed` | The evaluated conditions indicate that the passenger is likely to miss the connection. |
+  `at_risk`                           The worst-case transfer buffer
+                                      falls below the configured
+                                      20-minute threshold.
 
-These statuses allow the application to communicate connection conditions in a straightforward way.
+  `likely_missed`                     The evaluated conditions indicate
+                                      that the passenger is likely to
+                                      miss the connection.
+  -----------------------------------------------------------------------
 
-The `at_risk` status is particularly important because a connection may still be possible even when the available transfer time becomes tight.
+A connection marked `at_risk` may still be possible. The status
+communicates that the available buffer has become tight; it is not a
+guarantee of the eventual outcome.
 
 ### Risk transitions
 
-A journey's risk status can change as new estimates become available.
+A journey can move between statuses as train estimates or journey
+information change. For example:
 
-For example:
-
-```text
+``` text
 safe
   |
   | Incoming train delay increases
@@ -142,542 +141,395 @@ at_risk
   | Estimated arrival becomes too late
   v
 likely_missed
+  |
+  | Updated estimate improves
+  v
+safe
 ```
 
-The monitoring system evaluates these changes so that relevant transitions can be recorded and notifications can be generated.
+FogMode records these transitions so that users can inspect how the
+connection's risk changed over time.
 
----
+### Demonstrated transition test
 
-## 4. Estimate Freshness and Stale Data Handling
+A train-update scenario using the Howrah Rajdhani → Mumbai Tejas
+Rajdhani example produced the following sequence:
 
-Train estimates are useful only when they are sufficiently recent.
+  Time         Transition / result             Best-case buffer   Worst-case buffer
+  ------------ ----------------------------- ------------------ -------------------
+  5:09:21 pm   Initial assessment: `safe`                   ---                 ---
+  5:12:33 pm   `safe` → `at_risk`                        30 min              10 min
+  5:13:14 pm   `at_risk` → `likely_missed`                0 min             -20 min
+  5:13:49 pm   `likely_missed` → `safe`                  45 min              25 min
 
-An old estimate may no longer represent the actual train situation. Continuing to evaluate a connection using outdated information could produce misleading results.
+This test demonstrated deterioration, escalation, recovery, and
+event-history recording. The events identified `train_update` as their
+trigger. It validates the application's risk-transition behaviour for
+the supplied test data; it does not validate a live railway feed or
+guarantee the actual outcome of a journey.
 
-FogMode therefore includes stale-estimate handling.
+## 4. Estimate freshness and stale-data handling
 
-### Current behavior
+An old estimate may no longer represent the train's current situation.
+FogMode treats estimates older than 30 minutes as stale and skips them
+for risk-transition evaluation. This avoids treating outdated estimates
+as a reliable basis for detecting new transitions.
 
-- Estimates older than 30 minutes are considered stale.
-- Stale estimates are identified by the system.
-- Stale estimates are skipped for risk-transition evaluation.
+Stale-data handling does not refresh train information. The estimate
+must be updated by an available data source or supplied by the user.
 
-This prevents outdated information from being treated as a reliable basis for detecting new risk transitions.
+## 5. Journey monitoring
 
-### Why this matters
+FogMode supports periodic monitoring so stored journeys can be evaluated
+without a user manually refreshing the application.
 
-Consider an incoming train estimate that was last updated a long time ago.
+### Deployed monitoring
 
-Even if the previous estimate indicated a safe connection, the actual train situation may have changed.
+In the deployed architecture, the FastAPI service does not run its own
+background monitoring loop. Scheduled monitoring is handled separately:
 
-Instead of treating that old status as current, FogMode recognizes that the information needs to be refreshed.
+1.  Amazon EventBridge invokes the `FogModeMonitor` Lambda function
+    according to the configured schedule.
+2.  Lambda reads monitored journey records from DynamoDB.
+3.  The monitoring logic checks estimate freshness and evaluates
+    connection risk.
+4.  Updated journey information and event history are written to
+    DynamoDB.
+5.  Newly generated risk notifications are submitted to Amazon SNS.
 
----
-
-## 5. Journey Monitoring
-
-FogMode supports background monitoring so that journeys can be evaluated periodically without requiring users to refresh the application manually.
-
-### Local monitoring
-
-The local FastAPI application includes a background monitoring process.
-
-Its default monitoring interval is 15 seconds.
-
-The interval can be configured using:
-
-```bash
-MONITOR_INTERVAL_SECONDS=15
-```
-
-The monitoring process periodically evaluates stored journeys and detects relevant changes.
-
-### Monitoring lifecycle
-
-```text
-Stored Journeys
-      |
-      v
-Background Monitor
-      |
-      v
-Read Journey Information
-      |
-      v
-Check Estimate Freshness
-      |
-      v
-Evaluate Connection Risk
-      |
-      v
-Compare Previous Risk Status
-      |
-      v
-Record Relevant Events
-      |
-      v
-Generate Notifications
-```
-
-The monitoring process provides the foundation for continuously tracking changes in connection conditions.
+The configured EventBridge schedule is `rate(1 minute)`. The local
+application can also be run with its own background-monitoring lifecycle
+where that mode is enabled by the local code/configuration. The deployed
+Render API reports monitoring as managed by EventBridge/Lambda.
 
 ### Event history
 
-FogMode maintains monitoring-related event information.
+FogMode stores event information so a journey can be understood beyond
+its latest status. Events can record: - When a risk transition
+occurred. - The previous and new risk statuses. - The trigger associated
+with the change. - The evaluated best-case and worst-case buffers.
 
-This makes it possible to track changes in a journey rather than looking only at its latest risk status.
+## 6. Alternative connecting train ranking
 
-An event history is useful for understanding:
+When the original connection becomes risky, FogMode can evaluate and
+rank alternative connecting trains using the information supplied to the
+application.
 
-- When a risk evaluation occurred.
-- Whether a journey's risk status changed.
-- What monitoring activity was recorded.
-- Whether a notification was generated.
-
----
-
-## 6. Alternative Connecting Train Ranking
-
-When a connection becomes risky, passengers may need to consider another connecting train.
-
-FogMode includes an alternative train ranking capability to help identify other possible connections.
-
-Instead of treating alternatives as an unstructured list, the system ranks them according to their suitability for the journey.
-
-The purpose is to help passengers identify alternatives that may provide a more practical connection.
-
-### Why alternative ranking matters
-
-Suppose the original connecting train departs too soon after the incoming train's estimated arrival.
-
-Another train departing later may provide more transfer time and reduce the risk of missing the connection.
-
-FogMode can evaluate available alternative connection information and rank the alternatives.
-
-**Important:** Alternative ranking does not mean that FogMode books a replacement ticket or guarantees that a passenger can board another train. It provides recommendations based on the information available to the system.
-
----
+A later departure may provide a larger transfer buffer and reduce the
+risk of missing the connection. The ranking is a recommendation based on
+available information. It does not book a replacement ticket, guarantee
+seat availability, or guarantee that a passenger can board an
+alternative train.
 
 ## 7. Notifications
 
-Monitoring a journey is useful only if relevant changes can be communicated to the passenger.
+FogMode associates notifications with monitoring and risk events. In the
+AWS monitoring workflow, Amazon SNS is used as the notification
+publishing service.
 
-FogMode includes notification-related functionality in its monitoring workflow.
+A successful SNS publish operation means SNS accepted the message for
+publishing. It does not, by itself, prove that an email reached a
+recipient's inbox. Email delivery requires a confirmed email
+subscription and successful downstream delivery.
 
-Notifications are associated with monitoring and risk events.
+## 8. Deployed system architecture
 
-The system can use risk changes to identify situations where the passenger should be informed.
+FogMode uses three deployment platforms for distinct responsibilities.
 
-### Notification flow
+``` text
+                   User's browser
+                         |
+                         v
+              Netlify — Frontend
+             HTML / CSS / JavaScript
+                         |
+                         | HTTPS API requests
+                         v
+               Render — FastAPI API
+                         |
+                         | boto3 / DynamoDB
+                         v
+               Amazon DynamoDB
+                 FogModeJourneys
+                         ^
+                         |
+             AWS Lambda — FogModeMonitor
+                         ^
+                         |
+              Amazon EventBridge
+                rate(1 minute)
 
-```text
-Journey Evaluation
-       |
-       v
-Risk Status Change
-       |
-       v
-Event Recorded
-       |
-       v
-Notification Generated
-       |
-       v
-Notification Delivery Mechanism
+       Lambda also publishes risk alerts to SNS
+       and writes execution logs to CloudWatch.
 ```
 
-The local and AWS implementations have different execution environments and persistence mechanisms.
+### Deployment responsibilities
 
-The AWS implementation uses Amazon SNS as its notification publishing service.
+  -----------------------------------------------------------------------
+  Component               Platform / service      Responsibility
+  ----------------------- ----------------------- -----------------------
+  Frontend                Netlify                 Serves the public web
+                                                  interface
 
-A successful SNS publish operation confirms that SNS accepted the message for publishing. It does not independently confirm delivery to an email recipient. An email endpoint requires a confirmed SNS subscription.
+  Backend API             Render                  Runs the FastAPI
+                                                  application
 
----
+  Journey storage         Amazon DynamoDB         Shared persistent
+                                                  journey records
 
-## 8. System Architecture
+  Monitoring schedule     Amazon EventBridge      Invokes the worker
+                                                  periodically
 
-FogMode has two monitoring execution paths:
+  Monitoring worker       AWS Lambda              Evaluates monitored
+                                                  journeys
 
-1. Local application architecture.
-2. AWS serverless monitoring architecture.
+  Risk notifications      Amazon SNS              Accepts published risk
+                                                  notifications
 
-They serve the same broader goal of evaluating journey risk, but they do not share the same persistence mechanism.
+  Execution logs          Amazon CloudWatch Logs  Stores Lambda logs
 
-### 8.1 Local Application Architecture
+  Permissions             AWS IAM                 Controls service access
+  -----------------------------------------------------------------------
 
-The local application uses FastAPI, a frontend built with HTML, CSS, and JavaScript, and JSON file persistence.
+### Important distinction
 
-```text
-        User
-         |
-         v
-    Frontend
- HTML / CSS / JS
-         |
-         v
-    FastAPI Backend
-         |
-         v
-   Journey Evaluation
-         |
-         v
-    Risk Engine
-         |
-         v
-   JSON Persistence
-         |
-         v
- Background Monitor
-         |
-         v
- Event History /
- Notifications
+The FastAPI API is hosted on Render, not AWS. AWS is used for the
+scheduled monitoring worker, DynamoDB storage, SNS publishing, and
+CloudWatch logging. The Netlify frontend calls the Render API; it does
+not call the Lambda function directly.
+
+## 9. AWS implementation and testing
+
+The deployed Lambda function is named `FogModeMonitor`, with handler
+`backend.lambda_monitor.lambda_handler`, in AWS region `ap-south-1`. The
+EventBridge schedule is named `FogModeMonitorSchedule` and is configured
+with a one-minute rate. The DynamoDB table is `FogModeJourneys`; the SNS
+topic is `FogModeRiskAlerts`.
+
+The Lambda function was manually invoked successfully. The observed
+response included:
+
+``` json
+{
+  "statusCode": 200,
+  "body": {
+    "checked": 1,
+    "transitions": 0,
+    "stale_skipped": 1,
+    "notifications_sent": 0,
+    "errors": []
+  }
+}
 ```
 
-The local application is intended for running and testing FogMode as a conventional application.
+That invocation demonstrated successful execution and access to the
+stored journey data. The test journey was stale, so it was skipped for a
+new risk transition and no notification was sent in that invocation.
 
-Its background monitor periodically evaluates stored journey information.
+The EventBridge rule and Lambda target were inspected and found
+configured and enabled. Configuration of the schedule/target is distinct
+from independently proving a particular scheduled invocation occurred.
+Similarly, SNS publishing acceptance is distinct from confirmation of
+email delivery.
 
-### 8.2 AWS Serverless Architecture
+The separate train-update scenario in Section 3 demonstrated the risk
+engine's `safe` → `at_risk` → `likely_missed` → `safe` transition
+sequence.
 
-FogMode also includes a serverless monitoring implementation using AWS services.
+## 10. Data persistence
 
-```text
-       Amazon EventBridge
-                |
-                | Scheduled trigger
-                | Every minute
-                v
-          AWS Lambda
-         FogModeMonitor
-                |
-                v
-        Journey Evaluation
-                |
-                v
-         Amazon DynamoDB
-         FogModeJourneys
-                |
-                v
-         Risk Alert Logic
-                |
-                v
-             Amazon SNS
-          FogModeRiskAlerts
-```
+### Local development
 
-The AWS workflow uses a scheduled Lambda invocation rather than relying on the local application's background process.
+The local JSON persistence file is:
 
-### AWS service responsibilities
-
-| AWS Service | Responsibility |
-|---|---|
-| Amazon EventBridge | Triggers monitoring on a scheduled basis. |
-| AWS Lambda | Executes the serverless monitoring function. |
-| Amazon DynamoDB | Stores journey and monitoring records. |
-| Amazon SNS | Publishes risk alert notifications. |
-| Amazon CloudWatch | Stores Lambda execution logs. |
-| AWS IAM | Controls permissions between AWS services. |
-
-### Important architecture distinction
-
-The local application and AWS monitor are separate execution paths.
-
-| Component | Local implementation | AWS implementation |
-|---|---|---|
-| Execution | FastAPI application | AWS Lambda |
-| Scheduling | Background monitor | EventBridge |
-| Storage | JSON file | DynamoDB |
-| Notifications | Local application workflow | SNS publishing |
-| Logging | Local application output | CloudWatch Logs |
-
-The AWS monitor does not automatically use the local JSON file. It reads and writes journey records through DynamoDB.
-
-The AWS integration also does not mean that the FastAPI application is deployed publicly.
-
----
-
-## 9. AWS Implementation and Testing
-
-The AWS serverless monitoring workflow was tested using a synthetic journey.
-
-The purpose of this test was to verify that the scheduled monitoring infrastructure could invoke the Lambda function, evaluate a journey, store the result, and publish a notification.
-
-### Tested AWS workflow
-
-1. EventBridge triggers the monitoring Lambda function.
-2. Lambda reads journey information from DynamoDB.
-3. The journey is evaluated using the risk evaluation logic.
-4. The evaluation identifies a journey as `at_risk`.
-5. Monitoring and event information is written to DynamoDB.
-6. SNS accepts the notification for publishing.
-7. Lambda completes without execution errors.
-
-### Test outcome
-
-| Test area | Result |
-|---|---|
-| EventBridge scheduling | Configured |
-| Lambda invocation | Successful |
-| Journey evaluation | Successful |
-| Risk detection | `at_risk` detected |
-| DynamoDB persistence | Successful |
-| SNS publishing | Accepted |
-| Lambda execution | Completed without errors |
-
-These tests demonstrate that the AWS monitoring workflow is operational for the tested synthetic journey.
-
-They do not establish that the system receives live railway information or that notifications have been delivered to a passenger's email inbox.
-
----
-
-## 10. Data Persistence
-
-FogMode uses different persistence mechanisms depending on the execution environment.
-
-### Local persistence
-
-The local application stores journey information using JSON file persistence.
-
-The project's local data directory contains the journey data file:
-
-```text
+``` text
 data/
 └── journeys.json
 ```
 
-This allows the local application to retain journey information between application operations.
+This is used when the application is configured for JSON storage.
 
-### AWS persistence
+### Deployed services
 
-The AWS monitoring workflow uses the DynamoDB table:
+The deployed Render API and Lambda monitoring worker use the shared
+DynamoDB table:
 
-```text
+``` text
 FogModeJourneys
 ```
 
-The Lambda function uses this table to read and update journey and monitoring records.
+The relevant storage configuration is:
 
-The AWS implementation therefore does not depend on the local `data/journeys.json` file.
+``` text
+FOGMODE_STORAGE=dynamodb
+DYNAMODB_TABLE_NAME=FogModeJourneys
+```
 
----
+The Lambda execution environment receives AWS permissions through its
+execution role. The Render service accesses DynamoDB using its
+configured AWS credentials and region. Never commit access keys or
+secret keys to the repository.
 
-## 11. Technology Stack
+## 11. Technology stack
 
-| Technology | Purpose |
-|---|---|
-| Python | Main application and risk evaluation logic |
-| FastAPI | Backend API framework |
-| HTML | Frontend structure |
-| CSS | Frontend styling |
-| JavaScript | Frontend behavior |
-| JSON | Local journey persistence |
-| AWS Lambda | Serverless monitoring execution |
-| Amazon EventBridge | Scheduled monitoring |
-| Amazon DynamoDB | AWS journey persistence |
-| Amazon SNS | Notification publishing |
-| Amazon CloudWatch | AWS execution logging |
-| AWS IAM | Service permissions and access control |
-| Pytest | Automated testing |
+  Technology               Purpose
+  ------------------------ -----------------------------------
+  Python                   Backend and risk-evaluation logic
+  FastAPI                  HTTP API framework
+  HTML, CSS, JavaScript    Frontend
+  JSON                     Local persistence mode
+  Amazon DynamoDB          Deployed journey storage
+  AWS Lambda               Scheduled monitoring worker
+  Amazon EventBridge       Monitoring schedule
+  Amazon SNS               Notification publishing
+  Amazon CloudWatch Logs   Lambda logs
+  AWS IAM                  Permissions and access control
+  Netlify                  Frontend hosting
+  Render                   FastAPI hosting
+  `unittest`               Automated tests
 
----
+## 12. Project structure
 
-## 12. Project Structure
-
-The project is organized into backend, frontend, data, and test components.
-
-```text
+``` text
 FogMode/
-│
 ├── backend/
-│   └── Backend application and monitoring logic
-│
+│   ├── main.py
+│   ├── lambda_monitor.py
+│   ├── monitor.py
+│   ├── risk_engine.py
+│   ├── train_data.py
+│   ├── alternatives.py
+│   └── storage.py
 ├── data/
 │   └── journeys.json
-│
 ├── frontend/
-│   └── HTML, CSS, and JavaScript files
-│
+│   └── index.html
 ├── tests/
-│   └── Automated tests
-│
 ├── .gitignore
 ├── README.md
+├── aws-integration-readme.md
 └── requirements.txt
 ```
 
-The backend contains the application logic, including journey evaluation and monitoring functionality.
+The backend contains the API, risk evaluation, monitoring,
+train-estimate handling, alternative ranking, and storage logic. The
+frontend contains the user interface. The data directory supports local
+JSON persistence. The tests directory contains automated tests.
 
-The frontend provides the user-facing interface.
-
-The data directory contains local JSON persistence, while the tests directory contains automated tests for project functionality.
-
----
-
-## 13. Running FogMode Locally
+## 13. Run FogMode locally
 
 ### Prerequisites
 
-- Python installed.
-- pip package manager.
-- Git, if cloning the repository.
+-   Python 3 installed.
+-   pip.
+-   Git, if cloning the repository.
 
 ### Clone the repository
 
-```bash
+``` bash
 git clone https://github.com/tanmay150105/FogMode.git
-```
-
-Move into the project directory:
-
-```bash
 cd FogMode
 ```
 
 ### Install dependencies
 
-```bash
+``` bash
 pip install -r requirements.txt
 ```
 
-### Start the application
+### Start the API
 
-```bash
+``` bash
 uvicorn backend.main:app --reload
 ```
 
-The application should become available at:
+The local API is available at:
 
-```text
+``` text
 http://127.0.0.1:8000
 ```
 
-FastAPI's interactive API documentation is available at:
+Interactive API documentation:
 
-```text
+``` text
 http://127.0.0.1:8000/docs
 ```
 
-### Configure the monitoring interval
+For local JSON storage, leave `FOGMODE_STORAGE` unset or set it to
+`json`. To run against DynamoDB, configure the appropriate AWS
+credentials, region, table name, and `FOGMODE_STORAGE=dynamodb`. Do not
+put credentials in source code or commit them.
 
-The local background monitor defaults to 15 seconds.
+The local monitoring interval, where the local monitor is enabled, can
+be configured with:
 
-You can configure the interval through the environment variable:
-
-```bash
+``` bash
 export MONITOR_INTERVAL_SECONDS=15
 ```
 
-Then start the application.
+## 14. Run tests
 
----
+Run the automated test suite from the project root:
 
-## 14. Running Tests
-
-FogMode includes automated tests for its application functionality.
-
-Run the test suite from the project root:
-
-```bash
-pytest
+``` bash
+python3 -m unittest discover -s tests -v
 ```
 
-The test suite is intended to validate the implemented journey and risk-monitoring behavior.
+The project test suite was run successfully with 13 tests. The local
+test suite validates the tested application logic; it does not itself
+invoke or validate the deployed AWS infrastructure.
 
-The AWS serverless workflow was also tested separately using a synthetic journey and the deployed AWS resources.
+## 15. Current limitations
 
-Running the local test suite does not itself invoke or validate the deployed AWS infrastructure.
+FogMode is a connection-risk monitoring prototype, not a complete
+railway information or ticketing platform.
 
----
+-   **No live railway API integration:** Train estimates are
+    user-provided or simulated. The application does not independently
+    retrieve verified real-time train-running information from an
+    official railway provider.
+-   **No guaranteed predictions:** The risk engine evaluates the
+    available estimates and uncertainty; it does not guarantee whether a
+    passenger will make a connection.
+-   **No machine-learning delay prediction:** The current system does
+    not claim to predict delays using a trained machine-learning model.
+-   **No ticket booking or rebooking:** FogMode does not book tickets or
+    move passengers between trains.
+-   **No seat availability verification:** Alternative recommendations
+    do not guarantee seats are available.
+-   **Public API:** The deployed API currently has no authentication. It
+    is intentionally public for this non-sensitive demonstration. Do not
+    submit confidential or sensitive information.
+-   **SNS delivery:** SNS publish acceptance is not proof of email inbox
+    delivery.
+-   **Monitoring dependency:** The deployed scheduled worker evaluates
+    journey estimates already stored in DynamoDB; it does not fetch live
+    railway data itself.
 
-## 15. Current Limitations
+## 16. Future improvements
 
-FogMode is a connection risk monitoring prototype. It is not currently a complete railway information or ticketing platform.
+-   Integrate a reliable railway data provider.
+-   Improve uncertainty modelling and risk explanations.
+-   Expand alternative ranking with more journey constraints.
+-   Add and verify additional notification delivery channels.
+-   Improve retry handling, observability, and scheduled-execution
+    monitoring.
+-   Reassess public API access and data controls if the project begins
+    handling sensitive or user-account information.
 
-The following limitations are important:
+## 17. Project goals
 
-### No live railway API integration
+FogMode brings together time-based evaluation, uncertainty-aware risk
+assessment, background processing, event history, alternative
+recommendations, notification workflows, and cloud-based scheduled
+execution.
 
-The project currently uses user-provided or simulated train estimates.
-
-It does not independently retrieve real-time train-running information from a railway data provider.
-
-### No automatic delay prediction
-
-The current system evaluates available train estimates. It does not claim to predict train delays using a trained machine learning model.
-
-### No ticket booking
-
-FogMode does not book train tickets or manage passenger reservations.
-
-### No seat availability verification
-
-Alternative train recommendations do not guarantee that seats are available.
-
-### No automatic rebooking
-
-The system does not automatically move a passenger from one train to another.
-
-### AWS monitoring uses stored estimates
-
-The AWS Lambda function evaluates journey information stored in DynamoDB. It does not independently obtain live train estimates.
-
-### AWS does not host the public application
-
-The AWS integration covers scheduled monitoring and notifications. It does not deploy the FastAPI frontend and backend as a public web application.
-
----
-
-## 16. Future Improvements
-
-FogMode can be extended in several directions.
-
-### Live railway data integration
-
-Integrate a reliable railway data provider to replace simulated or manually supplied train estimates.
-
-### Better estimate uncertainty
-
-Improve the handling of uncertainty so that risk evaluation can account for different levels of confidence in train arrival estimates.
-
-### Improved alternative recommendations
-
-Extend alternative connection ranking with additional journey constraints and more comprehensive train information.
-
-### More notification channels
-
-Support additional notification delivery mechanisms and improve notification tracking.
-
-### Monitoring reliability
-
-Improve error handling, retry behavior, observability, and monitoring of scheduled executions.
-
-### Passenger-oriented features
-
-Provide clearer explanations of why a connection is risky and what alternatives may be practical.
-
----
-
-## 17. Project Goals
-
-FogMode explores how a system can monitor dependent train journeys and identify connection risks before a passenger misses a connecting train.
-
-The project brings together:
-
-- Time-based evaluation.
-- Uncertainty-aware risk assessment.
-- Background processing.
-- Event history.
-- Alternative recommendation ranking.
-- Notification workflows.
-- Cloud-based scheduled execution.
-- Persistent journey monitoring.
-
-The goal is to move beyond simply displaying train delays and toward evaluating how those delays affect a passenger's complete journey.
-
----
+Its goal is to move beyond displaying train delays and evaluate how
+those delays affect a passenger's complete journey.
 
 ## 18. License
 
 See the repository for licensing information.
 
+For AWS IAM details, see
+[aws-integration-readme.md](aws-integration-readme.md).
